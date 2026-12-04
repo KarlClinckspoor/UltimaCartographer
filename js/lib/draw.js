@@ -28,7 +28,8 @@ export function placeLabels(items) {
     let best = null, least = Infinity;
     for (const c of cands) {
       const x0 = c[2] === 'start' ? c[0] : c[2] === 'end' ? c[0] - W : c[0] - W / 2, box = [x0, c[1] - H * .8, x0 + W, c[1] + H * .2];
-      const o = boxes.reduce((sum, b, j) => sum + (j === i ? 0 : area(box, b)), 0);
+      let o = boxes.reduce((sum, b, j) => sum + (j === i ? 0 : area(box, b)), 0);
+      if (it.bounds) o += (box[2] - box[0]) * (box[3] - box[1]) - area(box, [0, 0, ...it.bounds]);   // optional [w, h]: keep labels on the map
       if (o < least) { least = o; best = [c, box]; if (!o) break; }
     }
     const [[lx, ly, anchor, lead], box] = best;
