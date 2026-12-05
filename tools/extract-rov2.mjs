@@ -63,6 +63,20 @@ function decode(data) {
     if (b1 >> 6 === 2 && !(b1 & 0x20) && b2 >= 0x3A && b2 <= 0x3E) a.entries[k].condition = {flag: (b2 & 15) % 5 * 8 + (b0 >> 5) + 1, when: flags & 4 ? 'set' : 'clear'};
     else if (k && a.entries[k - 1].condition) a.entries[k].onlyIf = a.entries[k - 1].condition;
   }
+  // lists 4-6 (FORMATS.md 3): list 4 = how event cells $D5 + k look; lists 5a, 5b = event records: a trigger and one or
+  // two operations (L_01_726C): $FE c makes entry c, $EF c list 6, b = b remembers the first b cell, else every cell b becomes c
+  let i = 1 + 3 * n;
+  const m = rest[i++];
+  a.disguise = [...rest.subarray(i, i + (m & 31))]; i += m & 31;
+  const kk = rest[i++], recs = [];
+  for (let j = 0; j < kk >> 4; j++, i += 3) recs.push([...rest.subarray(i, i + 3)]);
+  for (let j = 0; j < (kk & 15); j++, i += 5) recs.push([...rest.subarray(i, i + 5)]);
+  a.list6 = Array.from({length: m >> 5}, (_, j) => [...rest.subarray(i + 2 * j, i + 2 * j + 2)]);
+  a.events = recs.map(([trigger, ...r]) => ({trigger, ops: Array.from({length: r.length / 2}, (_, q) => {
+    const [b, c] = r.slice(2 * q, 2 * q + 2);
+    return b === 0xFE ? {make: c} : b === 0xEF ? {list6: c} : b === c ? {find: b} : {replace: [b, c]};
+  })}));
+  a.events.forEach((ev, q) => ev.ops.forEach(o => { if (o.make !== undefined && a.entries[o.make]) (a.entries[o.make].madeBy ||= []).push(q); }));
   return a;
 }
 

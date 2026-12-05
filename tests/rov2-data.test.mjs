@@ -71,6 +71,15 @@ check('hit points as measured: bat 8, slime 64, tiger 72, spider 40', [0, 11, 12
 check('contact damage as measured: bat 4, snake 8, tiger 12, spider 20', [0, 2, 12, 29].map(t => d.actorStats[t].damage).join() === '4,8,12,20');
 const gated = d.areas.flatMap(a => a.entries.filter(e => e.onlyIf).map(e => ({a, e})));
 check('29 entries depend on a flag', gated.length === 29);
+
+// ---------- events (FORMATS.md 3) ----------
+check('1,485 event records', d.areas.reduce((s, a) => s + (a.events || []).length, 0) === 1485);
+const lateActors = d.areas.flatMap(a => a.entries.filter(e => e.kind === 1 && e.value >= 0x80));
+check('events make 172 of the 181 actors with byte 2 bit 7 set', lateActors.length === 181 && lateActors.filter(e => e.madeBy).length === 172);
+const a26 = d.areas[0x26], arrows = a26.events.filter(ev => ev.trigger === 0x51).flatMap(ev => ev.ops.map(o => a26.entries[o.make]));
+check('area 26: walking into cell $51 makes the 8 arrow traps ($80/$85) around it', arrows.length === 8 && arrows.every(e => e.kind === 2 && (e.value & 0xF0) === 0x80) &&
+  new Set(arrows.map(e => e.arrive >> 1)).size === 8);
+check('area 0B: event cell $D6 is drawn as a chest ($47)', d.areas[0x0B].disguise[1] === 0x47);
 check('Lord Tholden (type 92) is in Britain at (16, 6) only once flag 1 is set',
   gated.some(({a, e}) => a.id === 0x0B && e.kind === 1 && e.value === 92 && e.x === 16 && e.y === 6 && e.onlyIf.flag === 1 && e.onlyIf.when === 'set'));
 const placed = d.areas.filter(a => a.place.length);

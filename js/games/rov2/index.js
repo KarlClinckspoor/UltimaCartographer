@@ -4,17 +4,68 @@ import {esc, g, svgDoc, swatch, ring, label, gridLines, gridSwatch, p, canvas, i
 
 const DATA = new URL('../../../data/rov2/', import.meta.url);
 const hex = n => n.toString(16).toUpperCase().padStart(2, '0');
-const C = {warp: '#6cc5d9', overworld: '#e0b354', actor: '#e57a7a', hidden: '#b48cff', items: '#f0c419', prices: '#7fd67f', spots: '#f4efe0', secrets: '#b48cff'};
+const C = {warp: '#6cc5d9', overworld: '#e0b354', actor: '#e57a7a', hidden: '#b48cff', items: '#f0c419', prices: '#7fd67f', spots: '#f4efe0', events: '#ff9d5c', trigger: '#ff5cc8'};
 // Actor types (entries of kind 1, FORMATS.md 8), named from the game's sprites: rov2_decompiled's actors.csv.
 // '(in a wall)': the actor has no sprite and stands inside a wall (probably a trap or trigger; not decoded).
 const ACTORS = {0: "bat", 1: "seahorse", 2: "snake", 3: "rat", 4: "skeleton", 5: "ant", 6: "(in a wall)", 7: "orc", 8: "gremlin", 9: "squid", 11: "slime", 12: "tiger", 13: "mage", 14: "sea snake", 15: "(in a wall)", 16: "boulder", 17: "(in a wall)", 18: "(in a wall)", 19: "wisp", 20: "dragon head", 21: "(in a wall)", 22: "gazer", 23: "top of a large monster", 24: "top of a large monster", 25: "lich", 26: "pirate", 28: "moving wall", 29: "spider", 30: "frog", 31: "skeleton", 32: "ghost", 33: "troll", 34: "(in a wall)", 35: "blob monster", 37: "pirate", 38: "horned rabbit", 39: "(in a wall)", 41: "(in a wall)", 42: "(in a wall)", 43: "(in a wall)", 44: "pirate", 45: "blade trap", 46: "saw trap", 47: "boat", 48: "boulder", 51: "chest", 52: "box", 57: "locked door", 58: "bat", 59: "reaper", 60: "skeleton", 61: "skeleton", 62: "gazer", 63: "boulder", 64: "tiger", 67: "sea serpent", 68: "(in a wall)", 70: "zombie", 71: "headless", 72: "boat", 73: "seahorse", 74: "troll", 75: "(in a wall)", 77: "(in a wall)", 78: "(in a wall)", 79: "zombie", 80: "humanoid monster", 81: "boulder", 82: "troll", 83: "peasant", 85: "peasant", 86: "blob", 87: "Lord British", 88: "Sherry, the talking rat", 89: "Chuckles, the jester", 90: "mage", 91: "shopkeeper", 93: "child", 94: "shopkeeper", 95: "shopkeeper", 96: "shopkeeper or baker", 97: "shopkeeper or baker", 98: "shopkeeper", 99: "woman", 100: "shopkeeper or baker", 101: "shopkeeper", 102: "woman", 103: "knight", 104: "shopkeeper or baker", 105: "woman", 106: "shopkeeper", 107: "shopkeeper", 108: "shopkeeper", 109: "shopkeeper or baker", 110: "shopkeeper", 111: "girl", 112: "mage", 113: "shopkeeper or baker", 114: "woman", 115: "woman", 116: "shopkeeper", 117: "woman", 118: "knight", 119: "woman", 120: "shopkeeper", 121: "shopkeeper or baker", 122: "wizard", 123: "(in a wall)", 124: "(in a wall)", 125: "shopkeeper"};
 // Entries of kinds 0 and 2 (FORMATS.md 9), named from what the emulator shows on their square: rov2_decompiled's objects.csv.
 const ITEMS = {0: "soup", 1: "potion", 2: "heart", 3: "star", 4: "coin", 5: "gem", 6: "heart key", 7: "key", 8: "key", 9: "leather armour", 10: "chainmail", 12: "door", 13: "shield", 16: "sword", 18: "axe", 19: "crossbow", 20: "bow", 22: "pendant", 23: "staff", 26: "ring", 27: "goblet", 28: "bugle", 29: "hammer", 30: "potion?", 31: "cheese", 33: "boots", 34: "fly swatter?", 130: "chest", 131: "chest", 136: "chest", 158: "chest"};   // names by eye; byte 2 < $80 is drawn as its bank-12 picture
 const SPOTS = {0: "price tag 5", 1: "price tag 10", 2: "price tag 15", 4: "price tag 25", 5: "price tag 35", 6: "price tag 50", 7: "price tag 60", 10: "price tag 7", 11: "price tag 1", 35: "web", 64: "sign", 65: "sign", 66: "sign", 67: "sign", 72: "book", 80: "boulder", 88: "piano", 130: "stone head", 162: "stone head", 192: "stone", 208: "mushroom"};
+// Kind 2 entries are run by L_01_6F91 (FORMATS.md 9): at load only price tags, $10-$1F and flags; the rest when an
+// event makes them (FORMATS.md 3). Missile traps ($60 and up): the high nibble picks the missile, the arrival field / 2
+// the direction (8 ways, clockwise from up).
+const DIRS = ['up', 'up and right', 'right', 'down and right', 'down', 'down and left', 'left', 'up and left'];
+const MISSILES = {0x80: 'an arrow'};
+const isMissile = v => v >= 0x60 && (v & 0xF0) !== 0xD0;
+function action(e) {   // [short name, sentence] for a kind-2 entry, or null for price tags and those not decoded
+  const v = e.value, f = c => 8 * ((c & 15) % 5) + (e.arrive >> 1) + 1;
+  if (v >= 0x10 && v < 0x20) return ['switch', `${v & 1 ? 'Sets' : 'Clears'} switch ${(v >> 1) & 7} of the area (bit of $C748).`];
+  if (v === 0x25 || v === 0x26) return ['actor switch', `Changes a state bit of the next actor in the list (bit 0 of its $CExx := ${v & 1}).`];
+  if (v === 0x29) return ['re-arm', 'Lets every trigger of the area fire again.'];
+  if (v === 0x2B) return ['chance', 'One time in four, also makes the next entry.'];
+  if (v === 0x2C) return ['chance', 'One time in two, also makes the next entry.'];
+  if (v === 0x2D) return ['chance', 'Makes the next entry or the one after it, at random.'];
+  if (v >= 0x30 && v <= 0x34) return [`sets flag ${f(v)}`, `Sets flag ${f(v)}.`];
+  if (v >= 0x35 && v <= 0x39) return [`clears flag ${f(v)}`, `Clears flag ${f(v)}.`];
+  if (v >= 0x3A && v <= 0x3E) return [`tests flag ${f(v)}`, `Tests flag ${f(v)}; the next entry is made only if the test passes.`];
+  if (v >= 0x50 && v < 0x60) return ['sound', `Plays sound $${hex((v - 0x50) << 4 | e.arrive & 1)}.`];
+  if (isMissile(v)) return [`${MISSILES[v & 0xF0] ? MISSILES[v & 0xF0].replace(/^an? /, '') : 'missile'} trap`,
+    `Shoots ${MISSILES[v & 0xF0] || `a missile (kind $${hex(v & 0xF0)})`} ${DIRS[e.arrive >> 1 & 7]}${v & 15 ? ` along path ${v & 15}` : ''}.`];
+  return null;
+}
 const objectsOf = a => a.entries.filter(e => (e.kind === 0 || e.kind === 2) && e.x < a.width && e.y < a.height).map(e => {
-  const name = e.kind === 0 ? (e.value < 0x80 ? ITEMS[e.value] || 'item' : e.value < 0xC0 ? `hidden ${ITEMS[e.value & 0x7F] || 'item'}` : null) : SPOTS[e.value] || null;
-  return name && {e, name, layer: e.kind === 2 ? (name.startsWith('price') ? 'prices' : 'spots') : 'items'};
+  const act = e.kind === 2 && !SPOTS[e.value] ? action(e) : null;
+  const name = e.kind === 0 ? (e.value < 0x80 ? ITEMS[e.value] || 'item' : e.value < 0xC0 ? `hidden ${ITEMS[e.value & 0x3F] || 'item'}` : null) : SPOTS[e.value] || (act && e.madeBy ? act[0] : null);
+  return name && {e, name, layer: e.kind === 2 ? (name.startsWith('price') ? 'prices' : SPOTS[e.value] ? 'spots' : 'events') : 'items'};
 }).filter(Boolean);
+// Events (FORMATS.md 3): what sets one off, and what it does.
+const GAME_EVENTS = {0xF7: 'when something moves onto a cell $11 or $76–$78', 0xF8: 'when the last monster here is killed', 0xF9: 'when the last item here is picked up'};
+const cellsOf = (a, v) => { const out = []; a.bytes.forEach((b, i) => { if (b === v) out.push([i % a.width, Math.floor(i / a.width)]); }); return out; };
+function triggerText(a, t) {
+  if (t >= 0xF0) return GAME_EVENTS[t] || (t <= 0xF6 ? `when a cutscene calls event ${t - 0xF0} (command $09)` : `on game event $${hex(t)} (not decoded)`);
+  const at = cellsOf(a, t);
+  const where = at.length ? at.slice(0, 4).map(([x, y]) => `(${x}, ${y})`).join(', ') + (at.length > 4 ? ` and ${at.length - 4} more` : '') : null;
+  return where ? `when the player walks into ${at.length > 1 ? 'one of the squares' : 'the square'} ${where}` : `when the player walks into a cell $${hex(t)} (none on the map at first: another event makes them)`;
+}
+function entryText(a, e) {   // what making entry e does
+  const at = e.kind !== 0 && e.arrive & 1 && e.kind === 1 ? 'on a random square' : `at (${e.x}, ${e.y})`;
+  if (e.kind === 0) {
+    const it = ITEMS[e.value & 0x3F] || `item ${hex(e.value & 0x3F)}`;
+    return `${it[0].toUpperCase()}${it.slice(1)} appears ${e.value & 0x40 ? 'on the square that set this off' : at}${e.value & 0x40 ? '' : ' (a chest there opens)'}`;
+  }
+  if (e.kind === 1) { const t = e.value & 0x7F, n = (e.arrive >> 1) + 1; return `${n > 1 ? `${n} × ` : 'A '}${actorName(t) || `actor type ${t}`} appears ${at}`; }
+  if (e.kind === 3) return `A way to area ${hex(e.value)} opens at (${e.x}, ${e.y})`;
+  const act = action(e);
+  return act ? `At (${e.x}, ${e.y}): ${act[1].replace(/\.$/, '').replace(/^./, c => c.toLowerCase())}` : SPOTS[e.value] ? `A ${SPOTS[e.value]} at (${e.x}, ${e.y}) acts` : `Spot $${hex(e.value)} at (${e.x}, ${e.y}) acts (not decoded)`;
+}
+function opText(a, o) {
+  if (o.make !== undefined) return a.entries[o.make] ? entryText(a, a.entries[o.make]) : `entry ${o.make} (none)`;
+  if (o.replace) return `every cell $${hex(o.replace[0])} becomes $${hex(o.replace[1])}`;
+  if (o.find !== undefined) return `the first cell $${hex(o.find)} is marked (where a following item appears)`;
+  return `list-6 operation ${o.list6} (not decoded)`;
+}
+const eventText = (a, ev) => `${triggerText(a, ev.trigger)[0].toUpperCase()}${triggerText(a, ev.trigger).slice(1)}: ${ev.ops.map(o => opText(a, o)).join('; ')}.`;
+const madeByText = (a, e) => e.madeBy ? p(`<span class="muted">Not there at first: made ${e.madeBy.map(q => triggerText(a, a.events[q].trigger)).join(', or ')} (FORMATS.md 3).</span>`) : '';
 // People with something to say have their name in the talk (FORMATS.md 10): the speaker id is the actor type.
 let TALK = {}, STATS = [], SETTERS = {};
 // Flags (FORMATS.md 9, 10): who sets flag F in their talk
@@ -48,6 +99,10 @@ function talkHtml(sp, id) {
 // field bit 0: a random square (x - 16, y - 16 from a random cell; none if that is outside the area), so not drawn.
 const actorsOf = a => a.entries.filter(e => e.kind === 1 && e.value < 0x80 && !(e.arrive & 1));
 const randomActors = a => a.entries.filter(e => e.kind === 1 && e.value < 0x80 && e.arrive & 1);
+// byte 2 bit 7: made later by an event (FORMATS.md 3), type byte 2 & $7F
+const laterActorsOf = a => a.entries.filter(e => e.kind === 1 && e.value >= 0x80 && !(e.arrive & 1) && e.x < a.width && e.y < a.height);
+// Event cells $D5 + k are drawn as the area's list-4 byte k (FORMATS.md 3).
+const look = (a, v) => v >= 0xD5 && v < 0xEF && a.disguise && v - 0xD5 < a.disguise.length ? a.disguise[v - 0xD5] : v;
 
 let loaded = null, loading = null;
 const load = () => loading ||= (async () => {
@@ -111,18 +166,20 @@ const ITEM_TILE = 304 + 0x20;
 // $c0) but does not give the shape.
 const SHAPES = {20: [3, 2], 43: [3, 2], 23: [1, 2], 24: [2, 2], 30: [2, 1]};
 function draw(d, parts, w, h) {
-  const layers = ['', 'items', 'actors', 'hidden'].map(layer => { const c = canvas(w * 16, h * 16), x = c.getContext('2d'); x.imageSmoothingEnabled = false; return {c, x, layer}; });
-  const [base, items, actors, hidden] = layers.map(l => l.x);
+  const layers = ['', 'items', 'actors', 'hidden', 'later'].map(layer => { const c = canvas(w * 16, h * 16), x = c.getContext('2d'); x.imageSmoothingEnabled = false; return {c, x, layer}; });
+  const [base, items, actors, hidden, later] = layers.map(l => l.x);
   const blit = (x, sheet, n, cx, cy) => x.drawImage(sheet, (n & 15) * 16, (n >> 4) * 16, 16, 16, cx * 16, cy * 16, 16, 16);
+  const sprite = (x, t, cx, cy) => { const [cw, ch] = SHAPES[t] || [1, 1]; for (let k = 0; k < cw * ch; k++) blit(x, d.sprites, d.actorSprites[t] + 2 * k, cx + k % cw, cy + Math.floor(k / cw)); };
   for (const {a, ox, oy} of parts) {
-    for (let i = 0; i < a.bytes.length; i++) blit(base, d.tiles, tileOf(a.bytes[i], a.outdoor), ox + i % a.width, oy + Math.floor(i / a.width));
+    for (let i = 0; i < a.bytes.length; i++) blit(base, d.tiles, tileOf(look(a, a.bytes[i]), a.outdoor), ox + i % a.width, oy + Math.floor(i / a.width));
     for (const e of a.entries) if (e.kind === 0 && e.value < 0x80 && e.x < a.width && e.y < a.height) blit(items, d.tiles, ITEM_TILE + e.value, ox + e.x, oy + e.y);
     for (const e of actorsOf(a)) {
       const hid = !actorName(e.value), x = hid ? hidden : actors;
       x.globalAlpha = hid ? .55 : 1;
-      const [cw, ch] = SHAPES[e.value] || [1, 1];
-      for (let k = 0; k < cw * ch; k++) blit(x, d.sprites, d.actorSprites[e.value] + 2 * k, ox + e.x + k % cw, oy + e.y + Math.floor(k / cw));
+      sprite(x, e.value, ox + e.x, oy + e.y);
     }
+    later.globalAlpha = .6;
+    for (const e of laterActorsOf(a)) sprite(later, e.value & 0x7F, ox + e.x, oy + e.y);
   }
   return layers.map(({c, layer}) => layer ? {src: c.toDataURL(), layer} : {src: c.toDataURL()});
 }
@@ -148,7 +205,26 @@ function renderParts(d, parts, w, h, title, extra) {
     if (!who.has(`${x},${y}`)) who.set(`${x},${y}`, []);
     who.get(`${x},${y}`).push({e, n, name});
   }
-  const lay = {items: '', prices: '', spots: ''}, things = new Map();
+  // actors made later by events, and the squares that set events off (FORMATS.md 3)
+  let trig = '';
+  const late = new Map(), trigs = new Map();
+  for (const {a, ox, oy} of parts) {
+    for (const e of laterActorsOf(a)) {
+      const x = ox + e.x, y = oy + e.y, t = e.value & 0x7F, name = actorName(t) || `actor type ${t}`;
+      features.push({name: `${name[0].toUpperCase()}${name.slice(1)} (appears later)`, x, y});
+      if (!late.has(`${x},${y}`)) late.set(`${x},${y}`, []);
+      late.get(`${x},${y}`).push(e);
+    }
+    for (const ev of a.events || []) {
+      if (ev.trigger >= 0xF0) continue;
+      for (const [cx, cy] of cellsOf(a, ev.trigger)) {
+        const x = ox + cx, y = oy + cy, k = `${x},${y}`;
+        if (!trigs.has(k)) { trigs.set(k, []); trig += ring(x, y, C.trigger, '.12 .08', .06); features.push({name: `Trigger (cell ${hex(ev.trigger)})`, x, y}); }
+        trigs.get(k).push(ev);
+      }
+    }
+  }
+  const lay = {items: '', prices: '', spots: '', events: ''}, things = new Map();
   for (const {a, ox, oy} of parts) for (const o of objectsOf(a)) {
     const x = ox + o.e.x, y = oy + o.e.y;
     if (!(o.layer === 'items' && o.e.kind === 0 && o.e.value < 0x80)) lay[o.layer] += ring(x, y, C[o.layer], '', .06);
@@ -156,47 +232,58 @@ function renderParts(d, parts, w, h, title, extra) {
     if (!things.has(`${x},${y}`)) things.set(`${x},${y}`, []);
     things.get(`${x},${y}`).push(o);
   }
-  const svg = svgDoc(w, h, g('warps', warps) + g('items', lay.items) + g('prices', lay.prices) + g('spots', lay.spots) +
-    g('actors', actors) + g('hidden', hidden) + g('grid', gridLines(w, h)));
-  const thingText = list => list.map(o => p(`${esc(o.name[0].toUpperCase() + o.name.slice(1))} <span class="muted">(entry of kind ${o.e.kind}, value ${hex(o.e.value)})</span>` +
-    (o.e.kind === 0 && o.e.value >= 0x80 ? ` Hidden in the chest or under what stands here; opening it leaves the ${esc(ITEMS[o.e.value & 0x7F] || 'item')} on the square.` : '') +
-    (o.e.onlyIf ? ` <span class="muted">${flagNote(o.e.onlyIf)}</span>` : ''))).join('');
+  const svg = svgDoc(w, h, g('warps', warps) + g('items', lay.items) + g('prices', lay.prices) + g('spots', lay.spots) + g('events', lay.events) +
+    g('triggers', trig) + g('actors', actors) + g('hidden', hidden) + g('grid', gridLines(w, h)));
+  const thingText = (a, list) => list.map(o => p(`${esc(o.name[0].toUpperCase() + o.name.slice(1))} <span class="muted">(entry of kind ${o.e.kind}, value ${hex(o.e.value)})</span>` +
+    (o.e.kind === 0 && o.e.value >= 0x80 ? ` Not there at first: an event puts the ${esc(ITEMS[o.e.value & 0x3F] || 'item')} here (a chest here opens).` : '') +
+    (o.e.kind === 2 && !SPOTS[o.e.value] && action(o.e) ? ` ${esc(action(o.e)[1])}` : '') +
+    (o.e.onlyIf ? ` <span class="muted">${flagNote(o.e.onlyIf)}</span>` : '')) + madeByText(a, o.e)).join('');
+  const lateText = (a, list) => list.map(e => p(`${esc(entryText(a, e).replace(/ at \(\d+, \d+\)$/, ' here'))} <span class="muted">(actor type ${e.value & 0x7F})</span>. ${statText(e.value & 0x7F)}`) + madeByText(a, e)).join('');
+  const trigText = (a, list) => list.map(ev => p(esc(eventText(a, ev)))).join('');
   const actorText = list => list.map(({e, n, name}) => name ? `${n > 1 ? `${n} × ` : 'A '}${esc(name)} <span class="muted">(actor type ${e.value})</span>` +
       (TALK[e.value] ? '' : ` ${statText(e.value)}`) + (e.onlyIf ? ` <span class="muted">${flagNote(e.onlyIf)}</span>` : '')
     : `Actor type ${e.value}${n > 1 ? ` ×${n}` : ''}: not seen on screen; it stands in a wall (probably a trap or trigger, not decoded yet). Drawn half see-through with the sprite its record names.`).map(t => p(t)).join('');
   const cell = (x, y) => {
     const pt = parts.find(q => x >= q.ox && x < q.ox + q.a.width && y >= q.oy && y < q.oy + q.a.height);
     if (!pt) return null;
-    const {a, ox, oy} = pt, v = a.bytes[(y - oy) * a.width + (x - ox)], wp = at.get(`${x},${y}`), here = who.get(`${x},${y}`), th = things.get(`${x},${y}`);
-    if (th && !wp && !here) return {title: th[0].name[0].toUpperCase() + th[0].name.slice(1),
-      body: thingText(th) + th.map(o => o.e.kind === 2 && spotSpeaker(o.e.value) ? talkHtml(TALK[spotSpeaker(o.e.value)], a.id) : '').join('') + p(`<span class="muted">Named from what the game shows on this square (FORMATS.md 9). Square (${x - ox}, ${y - oy}).</span>`), links: []};
-    if (here && !wp) {
-      const named = here.find(q => q.name);
-      return {title: named ? `${named.name[0].toUpperCase()}${named.name.slice(1)}` : `Hidden actor`,
-        body: actorText(here) + here.map(q => talkHtml(TALK[q.e.value], a.id)).join('') + (th ? thingText(th) : '') + p(`<span class="muted">Placed when the area loads, here and on the free squares around it (FORMATS.md 8). Square (${x - ox}, ${y - oy}).</span>`), links: []};
-    }
+    const {a, ox, oy} = pt, v = a.bytes[(y - oy) * a.width + (x - ox)], k = `${x},${y}`;
+    const wp = at.get(k), here = who.get(k), th = things.get(k), lt = late.get(k), tg = trigs.get(k), sq = `Square (${x - ox}, ${y - oy}).`;
+    const cellNote = v !== look(a, v) ? ` Cell $${hex(v)}, drawn as $${hex(look(a, v))} (an event cell, FORMATS.md 3).` : '';
+    const named = here && here.find(q => q.name);
+    let title = `Metatile ${hex(look(a, v))}`, body = '', links = [];
     if (wp) {
       const {text, link} = arrival(d, wp.e), ent = wp.e.entrance !== undefined;
-      return {title: ent ? `Entrance ${wp.e.entrance}: ${d.entrances[wp.e.entrance].name || `area ${hex(wp.e.value)}`}` : `Way to ${areaName(d, wp.e.value)}`,
-        body: p(text) + (here ? actorText(here) : '') + (th ? thingText(th) : '') + p(`<span class="muted">${ent ? `Overworld entrance ${wp.e.entrance} (FORMATS.md 6).` : `A warp, arrival ${wp.e.arrive} (FORMATS.md 3, 6).`} Square (${x - ox}, ${y - oy}).</span>`),
-        links: [link]};
-    }
-    return {title: `Metatile ${hex(v)}`, body: p(`<span class="muted">${esc(areaName(d, a.id))}, square (${x - ox}, ${y - oy}).</span>`), links: []};
+      title = ent ? `Entrance ${wp.e.entrance}: ${d.entrances[wp.e.entrance].name || `area ${hex(wp.e.value)}`}` : `Way to ${areaName(d, wp.e.value)}`;
+      body += p(text) + p(`<span class="muted">${ent ? `Overworld entrance ${wp.e.entrance} (FORMATS.md 6).` : `A warp, arrival ${wp.e.arrive} (FORMATS.md 3, 6).`}</span>`);
+      links = [link];
+    } else if (here) title = named ? `${named.name[0].toUpperCase()}${named.name.slice(1)}` : 'Hidden actor';
+    else if (th) title = th[0].name[0].toUpperCase() + th[0].name.slice(1);
+    else if (lt) title = `${(actorName(lt[0].value & 0x7F) || 'Actor').replace(/^./, c => c.toUpperCase())} (appears later)`;
+    else if (tg) title = 'Trigger';
+    if (here) body += actorText(here) + here.map(q => talkHtml(TALK[q.e.value], a.id)).join('') + p(`<span class="muted">Placed when the area loads, here and on the free squares around it (FORMATS.md 8).</span>`);
+    if (th) body += thingText(a, th) + th.map(o => o.e.kind === 2 && spotSpeaker(o.e.value) ? talkHtml(TALK[spotSpeaker(o.e.value)], a.id) : '').join('');
+    if (lt) body += lateText(a, lt);
+    if (tg) body += p('<b>Walking into this square sets off:</b>') + trigText(a, tg) + p('<span class="muted">Each event fires once, until something re-arms the area (FORMATS.md 3).</span>');
+    body += p(`<span class="muted">${esc(areaName(d, a.id))}. ${sq}${cellNote}</span>`);
+    return {title, body, links};
   };
   const nw = parts.reduce((s, q) => s + q.a.entries.filter(e => e.kind === 3).length, 0);
   const na = parts.reduce((s, q) => s + actorsOf(q.a).reduce((t, e) => t + (e.arrive >> 1) + 1, 0), 0);
   const rnd = parts.flatMap(q => randomActors(q.a)).map(e => actorName(e.value) || `actor type ${e.value}`);
   if (rnd.length) extra += p(`On a random square when the area loads: ${esc(rnd.join(', '))}.`);
-  // item entries with byte 2 >= $C0: item byte 2 & $1F on a random free square (FORMATS.md 9; seen once, a coin)
-  const ri = parts.flatMap(q => q.a.entries.filter(e => e.kind === 0 && e.value >= 0xC0)).map(e => ITEMS[e.value & 0x1F] || `item ${hex(e.value & 0x1F)}`);
-  if (ri.length) extra += p(`Items that turn up on random squares: ${esc(ri.join(', '))} <span class="muted">(probably; FORMATS.md 9)</span>.`);
+  // events with no square of their own (game events, and triggers whose cells another event makes)
+  const ge = parts.flatMap(q => (q.a.events || []).filter(ev => ev.trigger >= 0xF0 || !cellsOf(q.a, ev.trigger).length).map(ev => eventText(q.a, ev)));
+  if (ge.length) extra += p('<b>Events:</b>') + ge.map(t => p(esc(t))).join('');
   const fl = parts.flatMap(q => q.a.entries.filter(e => e.onlyIf));
   if (fl.length) extra += p(`<span class="muted">${fl.length} of the things here depend on a quest flag; their popups say which.</span>`);
   const info = `<h3>${esc(title)}</h3>${extra}<p>${nw} ${parts[0].a.id === 'britannia' ? 'entrances' : 'warps'}${na ? `, ${na} actors (monsters, people and moving things)` : ''}.</p>` +
-    `<p class="muted">People's names and what they and the signs say come from the game's text; other names are by eye, and a few are unsure. Monster stats are from their records (FORMATS.md 8). Invisible spots (likely triggers) are in the area records too, but most are not decoded yet.</p>`;
+    `<p class="muted">People's names and what they and the signs say come from the game's text; other names are by eye, and a few are unsure. Monster stats are from their records (FORMATS.md 8). Pink rings are triggers: walking into them sets off events (things appear, traps fire, the map changes; FORMATS.md 3).</p>`;
   const layers = [{id: 'warps', name: 'Warps', swatch: swatch(ring(0, 0, C.warp))}, {id: 'actors', name: 'Monsters and people', swatch: swatch(ring(0, 0, C.actor, '', .06))},
     {id: 'items', name: 'Items', swatch: swatch(ring(0, 0, C.items, '', .06))}, {id: 'prices', name: 'Price tags', swatch: swatch(ring(0, 0, C.prices, '', .06)), on: false},
     {id: 'spots', name: 'Signs, statues and other spots', swatch: swatch(ring(0, 0, C.spots, '', .06))},
+    {id: 'triggers', name: 'Triggers', swatch: swatch(ring(0, 0, C.trigger, '.12 .08', .06))},
+    {id: 'later', name: 'Monsters that appear later', swatch: swatch(ring(0, 0, C.actor, '.12 .08', .06)), on: false},
+    {id: 'events', name: 'Traps and other event actions', swatch: swatch(ring(0, 0, C.events, '', .06)), on: false},
     {id: 'hidden', name: 'Hidden actors (in walls)', swatch: swatch(ring(0, 0, C.hidden, '.15 .1', .05)), on: false}, {id: 'grid', name: 'Grid', swatch: gridSwatch, on: false}];
   return {title, subtitle: 'Ultima: Runes of Virtue II', width: w, height: h, native: 16, images: draw(d, parts, w, h), svg, cell, features, info, layers};
 }
