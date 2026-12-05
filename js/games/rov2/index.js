@@ -12,11 +12,22 @@ const ACTORS = {0: "bat", 1: "seahorse", 2: "snake", 3: "rat", 4: "skeleton", 5:
 const ITEMS = {0: "soup", 1: "potion", 2: "heart", 3: "star", 4: "coin", 5: "gem", 6: "heart key", 7: "key", 8: "key", 9: "leather armour", 10: "chainmail", 12: "door", 13: "shield", 16: "sword", 18: "axe", 19: "crossbow", 20: "bow", 22: "pendant", 23: "staff", 26: "ring", 27: "goblet", 28: "bugle", 29: "hammer", 30: "potion?", 31: "cheese", 33: "boots", 34: "fly swatter?", 130: "chest", 131: "chest", 136: "chest", 158: "chest"};   // names by eye; byte 2 < $80 is drawn as its bank-12 picture
 const SPOTS = {0: "price tag 5", 1: "price tag 10", 2: "price tag 15", 4: "price tag 25", 5: "price tag 35", 6: "price tag 50", 7: "price tag 60", 10: "price tag 7", 11: "price tag 1", 35: "web", 64: "sign", 65: "sign", 66: "sign", 67: "sign", 72: "book", 80: "boulder", 88: "piano", 130: "stone head", 162: "stone head", 192: "stone", 208: "mushroom"};
 const objectsOf = a => a.entries.filter(e => (e.kind === 0 || e.kind === 2) && e.x < a.width && e.y < a.height).map(e => {
-  const name = e.kind === 0 ? ITEMS[e.value] || (e.value < 0x80 ? 'item' : null) : SPOTS[e.value] || null;
+  const name = e.kind === 0 ? (e.value < 0x80 ? ITEMS[e.value] || 'item' : e.value < 0xC0 ? `hidden ${ITEMS[e.value & 0x7F] || 'item'}` : null) : SPOTS[e.value] || null;
   return name && {e, name, layer: e.kind === 2 ? (name.startsWith('price') ? 'prices' : 'spots') : 'items'};
 }).filter(Boolean);
 // People with something to say have their name in the talk (FORMATS.md 10): the speaker id is the actor type.
-let TALK = {};
+let TALK = {}, STATS = [], SETTERS = {};
+// Flags (FORMATS.md 9, 10): who sets flag F in their talk
+const flagNote = c => {
+  const by = SETTERS[c.flag] || [];
+  return `Only while flag ${c.flag} is ${c.when}${by.length ? ` (set by what ${by.map(esc).join(', ')} say${by.length > 1 ? '' : 's'})` : ''}.`;
+};
+const statText = t => {
+  const s = STATS[t];
+  if (!s) return '';
+  const hp = s.hp === 0x7F || s.hp === 0xFF ? `${s.hp} hit points (a value the code treats specially: probably cannot be killed)` : `${s.hp} hit points (${Math.ceil(s.hp / 8)} hits of the starting sword's 8)`;
+  return `${hp}${s.damage ? `; touching it costs ${s.damage}` : s.attack ? `; attack $${hex(s.attack)} (damage not decoded)` : ''}.`;
+};
 const actorName = t => TALK[t]?.name || (ACTORS[t] && ACTORS[t] !== '(in a wall)' ? ACTORS[t] : null);
 // Who speaks for a map spot: signs $40-$47 are speakers 1-8, the book $48 speaker 9 (FORMATS.md 10).
 const spotSpeaker = v => v >= 0x40 && v <= 0x48 ? v - 0x3F : null;
@@ -41,7 +52,9 @@ const randomActors = a => a.entries.filter(e => e.kind === 1 && e.value < 0x80 &
 let loaded = null, loading = null;
 const load = () => loading ||= (async () => {
   const [d, tiles, sprites] = await Promise.all([json(new URL('rov2.json', DATA), 'run tools/extract-rov2.mjs'), image(new URL('tiles.png', DATA)), image(new URL('sprites.png', DATA))]);
-  d.tiles = tiles; d.sprites = sprites; TALK = d.talk;
+  d.tiles = tiles; d.sprites = sprites; TALK = d.talk; STATS = d.actorStats;
+  for (const sp of Object.values(d.talk)) for (const r of sp.talk) for (const x of r.text) if (x.cmd === 'set flag') (SETTERS[x.args[0]] ||= new Set()).add(sp.name);
+  for (const k in SETTERS) SETTERS[k] = [...SETTERS[k]];
   for (const a of d.areas) a.bytes = Uint8Array.from(a.cells.match(/../g), b => parseInt(b, 16));
   d.isSection = id => d.overworld.sections.includes(id);
   d.groups = groups(d);
@@ -93,6 +106,10 @@ function tileOf(v, set) {
 // replaces its square with metatile v + $20 of bank 12, tile 304 + v + $20 here: FORMATS.md 9), actors and hidden
 // actors (the sprite in byte 1 of the type's record, FORMATS.md 8; hidden ones half see-through).
 const ITEM_TILE = 304 + 0x20;
+// Large monsters are several sprites, every second one (the odd ones are the next animation frame), row by row from
+// the actor's square: [columns, rows], as seen in the emulator (FORMATS.md 8). Record byte 11 marks them ($80, $a0,
+// $c0) but does not give the shape.
+const SHAPES = {20: [3, 2], 43: [3, 2], 23: [1, 2], 24: [2, 2], 30: [2, 1]};
 function draw(d, parts, w, h) {
   const layers = ['', 'items', 'actors', 'hidden'].map(layer => { const c = canvas(w * 16, h * 16), x = c.getContext('2d'); x.imageSmoothingEnabled = false; return {c, x, layer}; });
   const [base, items, actors, hidden] = layers.map(l => l.x);
@@ -103,7 +120,8 @@ function draw(d, parts, w, h) {
     for (const e of actorsOf(a)) {
       const hid = !actorName(e.value), x = hid ? hidden : actors;
       x.globalAlpha = hid ? .55 : 1;
-      blit(x, d.sprites, d.actorSprites[e.value], ox + e.x, oy + e.y);
+      const [cw, ch] = SHAPES[e.value] || [1, 1];
+      for (let k = 0; k < cw * ch; k++) blit(x, d.sprites, d.actorSprites[e.value] + 2 * k, ox + e.x + k % cw, oy + e.y + Math.floor(k / cw));
     }
   }
   return layers.map(({c, layer}) => layer ? {src: c.toDataURL(), layer} : {src: c.toDataURL()});
@@ -140,8 +158,11 @@ function renderParts(d, parts, w, h, title, extra) {
   }
   const svg = svgDoc(w, h, g('warps', warps) + g('items', lay.items) + g('prices', lay.prices) + g('spots', lay.spots) +
     g('actors', actors) + g('hidden', hidden) + g('grid', gridLines(w, h)));
-  const thingText = list => list.map(o => p(`${esc(o.name[0].toUpperCase() + o.name.slice(1))} <span class="muted">(entry of kind ${o.e.kind}, value ${hex(o.e.value)})</span>`)).join('');
-  const actorText = list => list.map(({e, n, name}) => name ? `${n > 1 ? `${n} × ` : 'A '}${esc(name)} <span class="muted">(actor type ${e.value})</span>`
+  const thingText = list => list.map(o => p(`${esc(o.name[0].toUpperCase() + o.name.slice(1))} <span class="muted">(entry of kind ${o.e.kind}, value ${hex(o.e.value)})</span>` +
+    (o.e.kind === 0 && o.e.value >= 0x80 ? ` Hidden in the chest or under what stands here; opening it leaves the ${esc(ITEMS[o.e.value & 0x7F] || 'item')} on the square.` : '') +
+    (o.e.onlyIf ? ` <span class="muted">${flagNote(o.e.onlyIf)}</span>` : ''))).join('');
+  const actorText = list => list.map(({e, n, name}) => name ? `${n > 1 ? `${n} × ` : 'A '}${esc(name)} <span class="muted">(actor type ${e.value})</span>` +
+      (TALK[e.value] ? '' : ` ${statText(e.value)}`) + (e.onlyIf ? ` <span class="muted">${flagNote(e.onlyIf)}</span>` : '')
     : `Actor type ${e.value}${n > 1 ? ` ×${n}` : ''}: not seen on screen; it stands in a wall (probably a trap or trigger, not decoded yet). Drawn half see-through with the sprite its record names.`).map(t => p(t)).join('');
   const cell = (x, y) => {
     const pt = parts.find(q => x >= q.ox && x < q.ox + q.a.width && y >= q.oy && y < q.oy + q.a.height);
@@ -166,8 +187,13 @@ function renderParts(d, parts, w, h, title, extra) {
   const na = parts.reduce((s, q) => s + actorsOf(q.a).reduce((t, e) => t + (e.arrive >> 1) + 1, 0), 0);
   const rnd = parts.flatMap(q => randomActors(q.a)).map(e => actorName(e.value) || `actor type ${e.value}`);
   if (rnd.length) extra += p(`On a random square when the area loads: ${esc(rnd.join(', '))}.`);
+  // item entries with byte 2 >= $C0: item byte 2 & $1F on a random free square (FORMATS.md 9; seen once, a coin)
+  const ri = parts.flatMap(q => q.a.entries.filter(e => e.kind === 0 && e.value >= 0xC0)).map(e => ITEMS[e.value & 0x1F] || `item ${hex(e.value & 0x1F)}`);
+  if (ri.length) extra += p(`Items that turn up on random squares: ${esc(ri.join(', '))} <span class="muted">(probably; FORMATS.md 9)</span>.`);
+  const fl = parts.flatMap(q => q.a.entries.filter(e => e.onlyIf));
+  if (fl.length) extra += p(`<span class="muted">${fl.length} of the things here depend on a quest flag; their popups say which.</span>`);
   const info = `<h3>${esc(title)}</h3>${extra}<p>${nw} ${parts[0].a.id === 'britannia' ? 'entrances' : 'warps'}${na ? `, ${na} actors (monsters, people and moving things)` : ''}.</p>` +
-    `<p class="muted">People's names and what they and the signs say come from the game's text; other names are by eye, and a few are unsure. Invisible spots (likely triggers) are in the area records too, but are not decoded yet.</p>`;
+    `<p class="muted">People's names and what they and the signs say come from the game's text; other names are by eye, and a few are unsure. Monster stats are from their records (FORMATS.md 8). Invisible spots (likely triggers) are in the area records too, but most are not decoded yet.</p>`;
   const layers = [{id: 'warps', name: 'Warps', swatch: swatch(ring(0, 0, C.warp))}, {id: 'actors', name: 'Monsters and people', swatch: swatch(ring(0, 0, C.actor, '', .06))},
     {id: 'items', name: 'Items', swatch: swatch(ring(0, 0, C.items, '', .06))}, {id: 'prices', name: 'Price tags', swatch: swatch(ring(0, 0, C.prices, '', .06)), on: false},
     {id: 'spots', name: 'Signs, statues and other spots', swatch: swatch(ring(0, 0, C.spots, '', .06))},

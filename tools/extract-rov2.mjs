@@ -57,6 +57,11 @@ function decode(data) {
   for (let k = 0; k < n; k++) {
     const [b0, b1, b2] = rest.subarray(1 + 3 * k, 4 + 3 * k);
     a.entries.push({x: b0 & 31, y: b1 & 31, kind: b1 >> 6, arrive: (b0 >> 5) << 1 | (b1 >> 5) & 1, value: b2});   // arrival: FORMATS.md 3
+    // a condition (FORMATS.md 9, L_01_6B2E): kind 2, byte 1 bit 5 clear, byte 2 $3A-$3E tests flag (byte 2 & 15) mod 5 * 8 +
+    // (byte 0 >> 5) + 1 (numbered as the talk numbers flags); the next entry is made only while the flag is clear, or
+    // set when the area's flags have bit 2
+    if (b1 >> 6 === 2 && !(b1 & 0x20) && b2 >= 0x3A && b2 <= 0x3E) a.entries[k].condition = {flag: (b2 & 15) % 5 * 8 + (b0 >> 5) + 1, when: flags & 4 ? 'set' : 'clear'};
+    else if (k && a.entries[k - 1].condition) a.entries[k].onlyIf = a.entries[k - 1].condition;
   }
   return a;
 }
@@ -157,6 +162,11 @@ writeFileSync(join(out, 'tiles.png'), sheet16([...range(15, 256), ...range(11, 4
 writeFileSync(join(out, 'sprites.png'), sheet16(range(13, 256), true));
 // actor type records: 12 bytes at 1:$41F5 + 12 t (FORMATS.md 8); byte 1 is the sprite
 const actorSprites = Array.from({length: 128}, (_, t) => rom[off(1, 0x41F5) + 12 * t + 1]);
+// stats (FORMATS.md 8): byte 0 behaviour, byte 4 >= $80 contact damage 4 (low nibble + 1), byte 7 hit points, byte 11 size
+const actorStats = Array.from({length: 128}, (_, t) => {
+  const r = rom.subarray(off(1, 0x41F5) + 12 * t, off(1, 0x41F5) + 12 * t + 12);
+  return {behaviour: r[0], hp: r[7], damage: r[4] >= 0x80 ? 4 * ((r[4] & 15) + 1) : null, attack: r[4] < 0x80 && r[4] ? r[4] : null, large: r[11] & 0xE0};
+});
 
 // ---------- talk (FORMATS.md 10): 5:$4616, the phrase dictionary up to the first $FF, then one block per speaker: id
 // (= the actor type; signs 1-3 and the book 9 are map spots $40-$48), name up to $FE, then records (area, $01 = any; text)
@@ -197,6 +207,6 @@ while (rom[to] !== 0xFF) {
   to = e + 1;
 }
 
-writeFileSync(join(out, 'rov2.json'), JSON.stringify({talk, actorSprites, overworld: {sections: [0, 1, 2, 3, 4, 5, 6, 7, 8], columns: 3, step: 23, size: 32, world: WORLD}, entrances, areas}));
+writeFileSync(join(out, 'rov2.json'), JSON.stringify({talk, actorSprites, actorStats, overworld: {sections: [0, 1, 2, 3, 4, 5, 6, 7, 8], columns: 3, step: 23, size: 32, world: WORLD}, entrances, areas}));
 const warps = areas.reduce((s, a) => s + a.entries.filter(e => e.kind === 3).length, 0);
 console.log(`${areas.length} areas, ${areas.reduce((s, a) => s + a.entries.length, 0)} entries (${warps} warps), ${entrances.length} overworld entrances -> ${out}`);

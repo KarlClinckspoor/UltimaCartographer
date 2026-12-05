@@ -65,6 +65,14 @@ check('the speaker id is the actor type: 87 Lord British, 88 Sherry, 89 Chuckles
   d.talk[87].name === 'Lord British' && d.talk[88].name === 'Sherry the Mouse' && d.talk[89].name === 'Chuckles the Jester' && d.talk[90].name === 'Nystul the Wizard');
 check('the sign of Yew (area 13) welcomes to the City of Justice', d.talk[1].talk.some(r => r.area === 0x13 && words({talk: [r]}).includes('Welcome to Yew, the City of Justice.')));
 check('every character of the talk decodes', Object.values(d.talk).every(s => !words(s).includes('\uFFFD')));
+
+// ---------- stats and conditions (FORMATS.md 8, 9) ----------
+check('hit points as measured: bat 8, slime 64, tiger 72, spider 40', [0, 11, 12, 29].map(t => d.actorStats[t].hp).join() === '8,64,72,40');
+check('contact damage as measured: bat 4, snake 8, tiger 12, spider 20', [0, 2, 12, 29].map(t => d.actorStats[t].damage).join() === '4,8,12,20');
+const gated = d.areas.flatMap(a => a.entries.filter(e => e.onlyIf).map(e => ({a, e})));
+check('29 entries depend on a flag', gated.length === 29);
+check('Lord Tholden (type 92) is in Britain at (16, 6) only once flag 1 is set',
+  gated.some(({a, e}) => a.id === 0x0B && e.kind === 1 && e.value === 92 && e.x === 16 && e.y === 6 && e.onlyIf.flag === 1 && e.onlyIf.when === 'set'));
 const placed = d.areas.filter(a => a.place.length);
 check(`157 areas belong to a place (got ${placed.length})`, placed.length === 157 && placed.every(a => !isSection(a.id)));
 check('area 11 is shared by entrances 1-9', d.areas[0x11].place.join() === '1,2,3,4,5,6,7,8,9');
