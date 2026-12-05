@@ -30,13 +30,18 @@ function britannia(d) {
   return {id: 'britannia', width: n, height: n, bytes, entries};
 }
 
-// The game's place names are not decoded yet, so areas are listed by number, 32 to a group.
+// The map list is grouped by place (FORMATS.md 7): the overworld entrance an area belongs to, named when the game
+// names it (the eight caverns; Lord British's castle), else by its number and destination area.
 function groups(d) {
-  const name = id => { const lo = id & ~31, hi = Math.min(lo + 31, d.areas.length - 1); return `Areas ${hex(lo)}–${hex(hi)}`; };
-  return {of: name, order: [...new Set(d.areas.filter(a => !d.isSection(a.id)).map(a => name(a.id)))]};
+  const label = k => { const e = d.entrances[k]; return e.name || `Entrance ${k} (area ${hex(e.to)})`; };
+  const shared = ks => ks.length > 2 ? `Shared by entrances ${ks[0]}–${ks[ks.length - 1]}` : `Shared: ${ks.map(label).join(' and ')}`;
+  const of = id => { const ks = d.areas[id].place; return !ks.length ? 'Reached by no warp' : ks.length === 1 ? label(ks[0]) : shared(ks); };
+  const key = id => { const ks = d.areas[id].place; return !ks.length ? 1e6 : ks.length === 1 ? ks[0] : 1e3 + ks[0] * 30 + ks.length; };
+  const ids = d.areas.filter(a => !d.isSection(a.id)).map(a => a.id).sort((x, y) => key(x) - key(y) || x - y);
+  return {of, order: [...new Set(ids.map(of))], ids};
 }
 
-const areaName = (d, id) => id === 'britannia' ? 'Britannia' : d.isSection(id) ? 'Britannia' : `Area ${hex(id)}`;
+const areaName = (d, id) => id === 'britannia' || d.isSection(id) ? 'Britannia' : d.areas[id].name ? `${d.areas[id].name} (area ${hex(id)})` : `Area ${hex(id)}`;
 const mapOf = (d, id) => d.isSection(id) ? 'britannia' : `a${hex(id)}`;
 // Where a warp puts you (FORMATS.md 6): a square of the destination, or of Britannia for the overworld.
 function arrival(d, e) {
@@ -64,7 +69,7 @@ function renderParts(d, parts, w, h, title, extra) {
     if (e.kind !== 3 || e.value >= d.areas.length) continue;
     const x = ox + e.x, y = oy + e.y, to = e.value;
     warps += ring(x, y, d.isSection(to) ? C.overworld : C.warp);
-    features.push({name: e.entrance === undefined ? `Way to ${areaName(d, to)}` : `Entrance to area ${hex(to)}`, x, y});
+    features.push({name: e.entrance === undefined ? `Way to ${areaName(d, to)}` : `Entrance ${e.entrance}: ${d.entrances[e.entrance].name || `area ${hex(to)}`}`, x, y});
     at.set(`${x},${y}`, {e, a});
   }
   const svg = svgDoc(w, h, g('warps', warps) + g('grid', gridLines(w, h)));
@@ -74,7 +79,7 @@ function renderParts(d, parts, w, h, title, extra) {
     const {a, ox, oy} = pt, v = a.bytes[(y - oy) * a.width + (x - ox)], wp = at.get(`${x},${y}`);
     if (wp) {
       const {text, link} = arrival(d, wp.e), ent = wp.e.entrance !== undefined;
-      return {title: ent ? `Entrance ${wp.e.entrance}: area ${hex(wp.e.value)}` : `Way to ${areaName(d, wp.e.value)}`,
+      return {title: ent ? `Entrance ${wp.e.entrance}: ${d.entrances[wp.e.entrance].name || `area ${hex(wp.e.value)}`}` : `Way to ${areaName(d, wp.e.value)}`,
         body: p(text) + p(`<span class="muted">${ent ? `Overworld entrance ${wp.e.entrance} (FORMATS.md 6).` : `A warp, arrival ${wp.e.arrive} (FORMATS.md 3, 6).`} Square (${x - ox}, ${y - oy}).</span>`),
         links: [link]};
     }
@@ -93,7 +98,7 @@ export default {
     const d = loaded, list = [{id: 'britannia', name: 'Britannia (the overworld)', group: 'Britannia'}];
     if (!d) return list;
     const by = new Map(d.groups.order.map(k => [k, []]));
-    for (const a of d.areas) if (!d.isSection(a.id)) by.get(d.groups.of(a.id)).push({id: `a${hex(a.id)}`, name: `Area ${hex(a.id)} (${a.width}×${a.height})`, group: d.groups.of(a.id)});
+    for (const id of d.groups.ids) { const a = d.areas[id]; by.get(d.groups.of(id)).push({id: `a${hex(id)}`, name: `${a.name || `Area ${hex(id)}`} (${a.width}×${a.height})`, group: d.groups.of(id)}); }
     for (const v of by.values()) list.push(...v);
     return list;
   },

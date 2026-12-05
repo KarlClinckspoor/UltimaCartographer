@@ -297,8 +297,9 @@ as small labels in a corner of the cell.
   they're joined into one map. The world wraps around (walk off the east edge and you come back in the west), so it's
   69 × 69 squares.
 - Warps and the overworld's 24 entrances are drawn, and each links to the square it puts you on (checked in an
-  emulator for every warp). The game's place names, and people, monsters and objects, are not decoded yet, so areas
-  are listed by number.
+  emulator for every warp). Areas are listed by place: the overworld entrance each belongs to,
+  named where the game names it (its eight caverns, and Lord British's castle); the rest by entrance number. People,
+  monsters and objects are not decoded yet.
 - Formats from [rov2_decompiled](https://github.com/KarlClinckspoor/rov2_decompiled)'s `docs/FORMATS.md`.
 
 ## Ultima VIII notes

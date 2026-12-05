@@ -54,6 +54,16 @@ check('every entrance leads to an area and lands on an entry there', d.entrances
 const sameSpot = new Set(d.entrances.map(e => `${e.x},${e.y}`));
 check('the 24 entrances are on 24 different cells', sameSpot.size === 24);
 
+// ---------- places and names (FORMATS.md 7) ----------
+const named = d.areas.filter(a => a.name).map(a => `${a.id.toString(16)}:${a.name}`).join('|');
+check(`the 8 cavern names (got ${named})`, named === '9:The Cavern of Hatred|29:Cavern of Dishonor|2f:Cave of Selfishness|35:Cavern of Injustice|43:The Cavern of Deceit|57:Cavern of Cowardice|6d:The Cavern of Pride|88:Great Stygian Abyss');
+const placed = d.areas.filter(a => a.place.length);
+check(`157 areas belong to a place (got ${placed.length})`, placed.length === 157 && placed.every(a => !isSection(a.id)));
+check('area 11 is shared by entrances 1-9', d.areas[0x11].place.join() === '1,2,3,4,5,6,7,8,9');
+check('Lord British\'s castle (entrance 1) is areas 5C-5F', d.areas.filter(a => a.place.join() === '1').map(a => a.id).join() === [0x5C, 0x5D, 0x5E, 0x5F].join());
+check('every area that leaves for Britannia belongs to exactly the entrance it lands on', d.areas.every(a => a.entries.every(e => e.kind !== 3 || isSection(a.id) || !isSection(e.value) ||
+  a.place.length === 1 && d.entrances[a.place[0]].x === e.land.x && d.entrances[a.place[0]].y === e.land.y)));
+
 // ---------- Britannia: neighbouring sections share 9 columns or rows, cell for cell (FORMATS.md 1) ----------
 const {sections, columns, step, size} = d.overworld, cell = (k, x, y) => d.areas[sections[k]].cells.substr(2 * (y * size + x), 2);
 let same = 0, total = 0;

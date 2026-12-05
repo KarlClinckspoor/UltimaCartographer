@@ -92,6 +92,37 @@ function landing(from, to, arrive, x, y) {
 for (const a of areas) for (const e of a.entries) if (e.kind === 3) e.land = landing(a.id, e.value, e.arrive, e.x, e.y);
 for (const e of entrances) e.land = landing(0, e.to, e.arrive);
 
+// ---------- places and their names (FORMATS.md 7) ----------
+// The caverns' names: 2:$6F2E, (area, zero-terminated name) pairs ended by a 0 area.
+const caverns = {};
+for (let o = off(2, 0x6F2E); rom[o];) { let e = o + 1; while (rom[e]) e++; caverns[rom[o]] = String.fromCharCode(...rom.subarray(o + 1, e)); o = e + 1; }
+// Each area with an exit to Britannia belongs to the entrance it puts the player on; every other area to the nearest
+// of those by warps (several entrances at the same distance: shared). Areas no warp reaches get none.
+const placeOf = {};
+{
+  const adj = new Map(), seed = new Map(), add = (m, k, v) => { if (!m.has(k)) m.set(k, new Set()); m.get(k).add(v); };
+  for (const e of entrances) add(seed, e.to, e.index);
+  for (const a of areas) for (const e of a.entries) if (e.kind === 3 && !isSection(a.id)) {
+    if (isSection(e.value)) add(seed, a.id, entrances.find(n => n.x === e.land.x && n.y === e.land.y).index);
+    else { add(adj, a.id, e.value); add(adj, e.value, a.id); }
+  }
+  const dist = new Map([...seed.keys()].map(a => [a, 0])), owner = new Map([...seed].map(([a, k]) => [a, new Set(k)]));
+  for (let frontier = [...seed.keys()]; frontier.length;) {
+    const next = new Set();
+    for (const a of frontier) for (const b of adj.get(a) || []) {
+      if (!dist.has(b)) { dist.set(b, dist.get(a) + 1); owner.set(b, new Set()); next.add(b); }
+      if (dist.get(b) === dist.get(a) + 1) for (const k of owner.get(a)) owner.get(b).add(k);
+    }
+    frontier = [...next];
+  }
+  for (const [a, k] of owner) placeOf[a] = [...k].sort((x, y) => x - y);
+}
+for (const a of areas) { a.place = placeOf[a.id] || []; if (caverns[a.id]) a.name = caverns[a.id]; }
+// Lord British's castle: the intro ends on "Lord British's Castle..." and play starts in area 5E, entrance 1's place.
+const placeNames = {1: "Lord British's castle"};
+for (const a of areas) if (a.name && a.place.length === 1) placeNames[a.place[0]] ??= a.name;
+for (const e of entrances) if (placeNames[e.index]) e.name = placeNames[e.index];
+
 // ---------- tiles.png: the 256 metatiles (FORMATS.md 4), 16 a row; cell value v -> 15:$4000 + 64 v, TL BL TR BR ----------
 {
   const W = 256, H = 256, b = Buffer.alloc(W * H * 3);
