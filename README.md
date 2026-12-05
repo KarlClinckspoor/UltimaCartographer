@@ -300,8 +300,9 @@ as small labels in a corner of the cell.
   emulator for every warp). Areas are listed by place: the overworld entrance each belongs to,
   named where the game names it (its eight caverns, and Lord British's castle); the rest by entrance number.
 - Monsters and people ("actors") are drawn where the area places them, with how many; names come from their
-  sprites, and a few are unsure. Actors with no sprite, standing inside walls, are a separate layer. Items, chests
-  and price tags are not shown yet.
+  sprites, and a few are unsure. Actors with no sprite, standing inside walls, are a separate layer. Items, chests,
+  price tags, signs and statues are drawn too, named from what the game shows on their square; possible secret
+  passages (invisible entries in walls) are a layer of their own.
 - Formats from [rov2_decompiled](https://github.com/KarlClinckspoor/rov2_decompiled)'s `docs/FORMATS.md`.
 
 ## Ultima VIII notes

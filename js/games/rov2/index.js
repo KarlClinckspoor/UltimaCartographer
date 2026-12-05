@@ -4,10 +4,18 @@ import {esc, g, svgDoc, swatch, ring, label, gridLines, gridSwatch, p, canvas, i
 
 const DATA = new URL('../../../data/rov2/', import.meta.url);
 const hex = n => n.toString(16).toUpperCase().padStart(2, '0');
-const C = {warp: '#6cc5d9', overworld: '#e0b354', actor: '#e57a7a', hidden: '#b48cff'};
+const C = {warp: '#6cc5d9', overworld: '#e0b354', actor: '#e57a7a', hidden: '#b48cff', items: '#f0c419', prices: '#7fd67f', spots: '#f4efe0', secrets: '#b48cff'};
 // Actor types (entries of kind 1, FORMATS.md 8), named from the game's sprites: rov2_decompiled's actors.csv.
 // '(in a wall)': the actor has no sprite and stands inside a wall (probably a trap or trigger; not decoded).
-const ACTORS = {0: 'bat', 1: 'seahorse', 2: 'snake', 3: 'rat', 4: 'skeleton', 5: 'ant', 6: '(in a wall)', 7: 'orc', 8: 'gremlin', 9: 'squid', 11: 'slime', 12: 'tiger', 13: 'mage', 14: 'sea snake', 15: '(in a wall)', 16: 'boulder', 17: '(in a wall)', 18: '(in a wall)', 19: 'wisp', 20: 'dragon head', 21: '(in a wall)', 22: 'gazer', 23: 'top of a large monster', 24: 'top of a large monster', 25: 'lich', 26: 'pirate', 28: 'moving wall', 29: 'spider', 30: 'frog', 31: 'skeleton', 32: 'ghost', 33: 'troll', 34: '(in a wall)', 35: 'blob monster', 37: 'pirate', 39: '(in a wall)', 41: '(in a wall)', 42: '(in a wall)', 43: '(in a wall)', 44: 'pirate', 45: 'blade trap', 47: 'boat', 48: 'boulder', 51: 'chest', 52: 'box', 57: 'locked door', 59: 'reaper', 60: 'skeleton', 62: 'gazer', 63: 'boulder', 64: 'tiger', 67: 'sea serpent', 68: '(in a wall)', 70: 'zombie', 71: 'headless', 72: 'boat', 73: 'seahorse', 74: 'troll', 75: '(in a wall)', 77: '(in a wall)', 78: '(in a wall)', 79: 'zombie', 80: 'humanoid monster', 81: 'boulder', 82: 'troll', 83: 'peasant', 85: 'peasant', 86: 'blob'};
+const ACTORS = {0: "bat", 1: "seahorse", 2: "snake", 3: "rat", 4: "skeleton", 5: "ant", 6: "(in a wall)", 7: "orc", 8: "gremlin", 9: "squid", 11: "slime", 12: "tiger", 13: "mage", 14: "sea snake", 15: "(in a wall)", 16: "boulder", 17: "(in a wall)", 18: "(in a wall)", 19: "wisp", 20: "dragon head", 21: "(in a wall)", 22: "gazer", 23: "top of a large monster", 24: "top of a large monster", 25: "lich", 26: "pirate", 28: "moving wall", 29: "spider", 30: "frog", 31: "skeleton", 32: "ghost", 33: "troll", 34: "(in a wall)", 35: "blob monster", 37: "pirate", 38: "horned rabbit", 39: "(in a wall)", 41: "(in a wall)", 42: "(in a wall)", 43: "(in a wall)", 44: "pirate", 45: "blade trap", 46: "saw trap", 47: "boat", 48: "boulder", 51: "chest", 52: "box", 57: "locked door", 58: "bat", 59: "reaper", 60: "skeleton", 61: "skeleton", 62: "gazer", 63: "boulder", 64: "tiger", 67: "sea serpent", 68: "(in a wall)", 70: "zombie", 71: "headless", 72: "boat", 73: "seahorse", 74: "troll", 75: "(in a wall)", 77: "(in a wall)", 78: "(in a wall)", 79: "zombie", 80: "humanoid monster", 81: "boulder", 82: "troll", 83: "peasant", 85: "peasant", 86: "blob", 87: "Lord British", 88: "Sherry, the talking rat", 89: "Chuckles, the jester", 90: "mage", 91: "shopkeeper", 93: "child", 94: "shopkeeper", 95: "shopkeeper", 96: "shopkeeper or baker", 97: "shopkeeper or baker", 98: "shopkeeper", 99: "woman", 100: "shopkeeper or baker", 101: "shopkeeper", 102: "woman", 103: "knight", 104: "shopkeeper or baker", 105: "woman", 106: "shopkeeper", 107: "shopkeeper", 108: "shopkeeper", 109: "shopkeeper or baker", 110: "shopkeeper", 111: "girl", 112: "mage", 113: "shopkeeper or baker", 114: "woman", 115: "woman", 116: "shopkeeper", 117: "woman", 118: "knight", 119: "woman", 120: "shopkeeper", 121: "shopkeeper or baker", 122: "wizard", 123: "(in a wall)", 124: "(in a wall)", 125: "shopkeeper"};
+// Entries of kinds 0 and 2 (FORMATS.md 9), named from what the emulator shows on their square: rov2_decompiled's objects.csv.
+const ITEMS = {0: "soup", 1: "potion", 5: "gem", 6: "heart key", 7: "key", 9: "leather armour", 10: "chainmail", 12: "door", 13: "shield", 16: "sword", 18: "axe", 19: "crossbow", 20: "bow", 22: "pendant", 23: "staff", 26: "ring", 27: "goblet", 28: "bugle", 30: "potion?", 31: "cheese", 34: "fly swatter?", 130: "chest", 131: "chest", 136: "chest", 158: "chest", 227: "secret door"};   // what shows on the square; values whose square shows only floor, dirt, a bridge or a pillar are left out
+const SECRET = new Set([2, 3, 4, 8, 15, 24, 29, 33, 35, 36]);   // kind 0, nothing visible, replaces a wall square
+const SPOTS = {0: "price tag 5", 1: "price tag 10", 2: "price tag 15", 4: "price tag 25", 5: "price tag 35", 6: "price tag 50", 7: "price tag 60", 10: "price tag 7", 11: "price tag 1", 35: "web", 64: "sign", 66: "web?", 80: "boulder", 88: "piano", 130: "stone head", 162: "stone head", 192: "stone", 208: "mushroom"};
+const objectsOf = a => a.entries.filter(e => (e.kind === 0 || e.kind === 2) && e.x < a.width && e.y < a.height).map(e => {
+  const name = e.kind === 0 ? ITEMS[e.value] || (SECRET.has(e.value) ? 'possible secret passage' : null) : SPOTS[e.value] || null;
+  return name && {e, name, layer: e.kind === 2 ? (name.startsWith('price') ? 'prices' : 'spots') : SECRET.has(e.value) ? 'secrets' : 'items'};
+}).filter(Boolean);
 const actorName = t => ACTORS[t] && ACTORS[t] !== '(in a wall)' ? ACTORS[t] : null;
 // byte 2 bit 7 set: not created by the area's set-up (FORMATS.md 8); the 4-bit field gives the count, field >> 1, plus 1.
 // field bit 0: a random square (x - 16, y - 16 from a random cell; none if that is outside the area), so not drawn.
@@ -91,22 +99,34 @@ function renderParts(d, parts, w, h, title, extra) {
     if (!who.has(`${x},${y}`)) who.set(`${x},${y}`, []);
     who.get(`${x},${y}`).push({e, n, name});
   }
-  const svg = svgDoc(w, h, g('warps', warps) + g('actors', actors) + g('hidden', hidden) + g('grid', gridLines(w, h)));
+  const lay = {items: '', prices: '', spots: '', secrets: ''}, things = new Map();
+  for (const {a, ox, oy} of parts) for (const o of objectsOf(a)) {
+    const x = ox + o.e.x, y = oy + o.e.y;
+    lay[o.layer] += ring(x, y, C[o.layer], o.layer === 'secrets' ? '.15 .1' : '', .06);
+    if (o.layer !== 'secrets') features.push({name: o.name[0].toUpperCase() + o.name.slice(1), x, y});
+    if (!things.has(`${x},${y}`)) things.set(`${x},${y}`, []);
+    things.get(`${x},${y}`).push(o);
+  }
+  const svg = svgDoc(w, h, g('warps', warps) + g('items', lay.items) + g('prices', lay.prices) + g('spots', lay.spots) + g('secrets', lay.secrets) +
+    g('actors', actors) + g('hidden', hidden) + g('grid', gridLines(w, h)));
+  const thingText = list => list.map(o => p(`${esc(o.name[0].toUpperCase() + o.name.slice(1))} <span class="muted">(entry of kind ${o.e.kind}, value ${hex(o.e.value)}${o.layer === 'secrets' ? '; nothing shows, and it replaces a wall square: in one area such a square was checked to let the player through' : ''})</span>`)).join('');
   const actorText = list => list.map(({e, n, name}) => name ? `${n > 1 ? `${n} × ` : 'A '}${esc(name)} <span class="muted">(actor type ${e.value})</span>`
     : `Actor type ${e.value}${n > 1 ? ` ×${n}` : ''}: no sprite; it stands in a wall (probably a trap or trigger, not decoded yet).`).map(t => p(t)).join('');
   const cell = (x, y) => {
     const pt = parts.find(q => x >= q.ox && x < q.ox + q.a.width && y >= q.oy && y < q.oy + q.a.height);
     if (!pt) return null;
-    const {a, ox, oy} = pt, v = a.bytes[(y - oy) * a.width + (x - ox)], wp = at.get(`${x},${y}`), here = who.get(`${x},${y}`);
+    const {a, ox, oy} = pt, v = a.bytes[(y - oy) * a.width + (x - ox)], wp = at.get(`${x},${y}`), here = who.get(`${x},${y}`), th = things.get(`${x},${y}`);
+    if (th && !wp && !here) return {title: th[0].name[0].toUpperCase() + th[0].name.slice(1),
+      body: thingText(th) + p(`<span class="muted">Named from what the game shows on this square (FORMATS.md 9). Square (${x - ox}, ${y - oy}).</span>`), links: []};
     if (here && !wp) {
       const named = here.find(q => q.name);
       return {title: named ? `${named.name[0].toUpperCase()}${named.name.slice(1)}` : `Hidden actor`,
-        body: actorText(here) + p(`<span class="muted">Placed when the area loads, here and on the free squares around it (FORMATS.md 8). Square (${x - ox}, ${y - oy}).</span>`), links: []};
+        body: actorText(here) + (th ? thingText(th) : '') + p(`<span class="muted">Placed when the area loads, here and on the free squares around it (FORMATS.md 8). Square (${x - ox}, ${y - oy}).</span>`), links: []};
     }
     if (wp) {
       const {text, link} = arrival(d, wp.e), ent = wp.e.entrance !== undefined;
       return {title: ent ? `Entrance ${wp.e.entrance}: ${d.entrances[wp.e.entrance].name || `area ${hex(wp.e.value)}`}` : `Way to ${areaName(d, wp.e.value)}`,
-        body: p(text) + (here ? actorText(here) : '') + p(`<span class="muted">${ent ? `Overworld entrance ${wp.e.entrance} (FORMATS.md 6).` : `A warp, arrival ${wp.e.arrive} (FORMATS.md 3, 6).`} Square (${x - ox}, ${y - oy}).</span>`),
+        body: p(text) + (here ? actorText(here) : '') + (th ? thingText(th) : '') + p(`<span class="muted">${ent ? `Overworld entrance ${wp.e.entrance} (FORMATS.md 6).` : `A warp, arrival ${wp.e.arrive} (FORMATS.md 3, 6).`} Square (${x - ox}, ${y - oy}).</span>`),
         links: [link]};
     }
     return {title: `Metatile ${hex(v)}`, body: p(`<span class="muted">${esc(areaName(d, a.id))}, square (${x - ox}, ${y - oy}).</span>`), links: []};
@@ -116,8 +136,11 @@ function renderParts(d, parts, w, h, title, extra) {
   const rnd = parts.flatMap(q => randomActors(q.a)).map(e => actorName(e.value) || `actor type ${e.value}`);
   if (rnd.length) extra += p(`On a random square when the area loads: ${esc(rnd.join(', '))}.`);
   const info = `<h3>${esc(title)}</h3>${extra}<p>${nw} ${parts[0].a.id === 'britannia' ? 'entrances' : 'warps'}${na ? `, ${na} actors (monsters, people and moving things)` : ''}.</p>` +
-    `<p class="muted">Actor names come from their sprites; a few are unsure. Placed objects and triggers are in the area records too, but are not decoded yet.</p>`;
+    `<p class="muted">Names come from what the game shows; a few are unsure. Invisible spots (likely triggers) are in the area records too, but are not decoded yet.</p>`;
   const layers = [{id: 'warps', name: 'Warps', swatch: swatch(ring(0, 0, C.warp))}, {id: 'actors', name: 'Monsters and people', swatch: swatch(ring(0, 0, C.actor, '', .06))},
+    {id: 'items', name: 'Items and chests', swatch: swatch(ring(0, 0, C.items, '', .06))}, {id: 'prices', name: 'Price tags', swatch: swatch(ring(0, 0, C.prices, '', .06)), on: false},
+    {id: 'spots', name: 'Signs, statues and other spots', swatch: swatch(ring(0, 0, C.spots, '', .06))},
+    {id: 'secrets', name: 'Possible secret passages', swatch: swatch(ring(0, 0, C.secrets, '.15 .1', .06)), on: false},
     {id: 'hidden', name: 'Hidden actors (in walls)', swatch: swatch(ring(0, 0, C.hidden, '.15 .1', .05)), on: false}, {id: 'grid', name: 'Grid', swatch: gridSwatch, on: false}];
   return {title, subtitle: 'Ultima: Runes of Virtue II', width: w, height: h, native: 16, images: draw(d, parts, w, h), svg, cell, features, info, layers};
 }
