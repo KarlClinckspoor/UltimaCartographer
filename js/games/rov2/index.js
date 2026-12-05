@@ -18,9 +18,17 @@ const load = () => loading ||= (async () => {
 })();
 
 // Britannia is nine 32 x 32 sections, three a row, each starting 23 cells after the last: neighbours share 9
-// columns or rows, cell for cell (FORMATS.md 1). One 78 x 78 map.
-const sectionAt = (d, k) => ({a: d.areas[d.overworld.sections[k]], ox: (k % d.overworld.columns) * d.overworld.step, oy: Math.floor(k / d.overworld.columns) * d.overworld.step});
-const worldSize = d => d.overworld.step * (d.overworld.columns - 1) + d.overworld.size;
+// columns or rows, cell for cell, and the map wraps at 69 (FORMATS.md 1). One 69 x 69 map, drawn as a single area.
+function britannia(d) {
+  const {sections, columns, step, size, world: n} = d.overworld, bytes = new Uint8Array(n * n);
+  sections.forEach((id, k) => {
+    const a = d.areas[id], ox = (k % columns) * step, oy = Math.floor(k / columns) * step;
+    for (let i = 0; i < size * size; i++) bytes[((oy + Math.floor(i / size)) % n) * n + (ox + i % size) % n] = a.bytes[i];
+  });
+  // the entrances (FORMATS.md 6) are Britannia's warps: entry-shaped so renderParts treats them like any other
+  const entries = d.entrances.map(e => ({x: e.x, y: e.y, kind: 3, value: e.to, arrive: e.arrive, land: e.land, entrance: e.index}));
+  return {id: 'britannia', width: n, height: n, bytes, entries};
+}
 
 // The game's place names are not decoded yet, so areas are listed by number, 32 to a group.
 function groups(d) {
@@ -28,11 +36,14 @@ function groups(d) {
   return {of: name, order: [...new Set(d.areas.filter(a => !d.isSection(a.id)).map(a => name(a.id)))]};
 }
 
-const areaName = (d, id) => d.isSection(id) ? `Britannia, section ${d.overworld.sections.indexOf(id) + 1}` : `Area ${hex(id)}`;
-const placeOf = (d, id) => {
-  const k = d.overworld.sections.indexOf(id);
-  return k >= 0 ? {map: 'britannia', ...(({ox, oy}) => ({ox, oy}))(sectionAt(d, k))} : {map: `a${hex(id)}`, ox: 0, oy: 0};
-};
+const areaName = (d, id) => id === 'britannia' ? 'Britannia' : d.isSection(id) ? 'Britannia' : `Area ${hex(id)}`;
+const mapOf = (d, id) => d.isSection(id) ? 'britannia' : `a${hex(id)}`;
+// Where a warp puts you (FORMATS.md 6): a square of the destination, or of Britannia for the overworld.
+function arrival(d, e) {
+  const to = d.areas[e.value], map = mapOf(d, to.id), name = areaName(d, to.id);
+  const where = d.isSection(to.id) ? 'outside, on its entrance' : e.land.same ? `on the same square, (${e.land.x}, ${e.land.y})` : `on square (${e.land.x}, ${e.land.y})`;
+  return {text: `Leads to ${esc(name)}, ${where}.`, link: {label: `Go to ${name}`, map, focus: [e.land.x, e.land.y]}};
+}
 
 function draw(d, parts, w, h) {
   const c = canvas(w * 16, h * 16), x = c.getContext('2d');
@@ -51,10 +62,10 @@ function renderParts(d, parts, w, h, title, extra) {
   const features = [], at = new Map();
   for (const {a, ox, oy} of parts) for (const e of a.entries) {
     if (e.kind !== 3 || e.value >= d.areas.length) continue;
-    const x = ox + e.x, y = oy + e.y, to = e.value, pl = placeOf(d, to);
+    const x = ox + e.x, y = oy + e.y, to = e.value;
     warps += ring(x, y, d.isSection(to) ? C.overworld : C.warp);
-    features.push({name: `Way to ${areaName(d, to)}`, x, y});
-    at.set(`${x},${y}`, {to, pl});
+    features.push({name: e.entrance === undefined ? `Way to ${areaName(d, to)}` : `Entrance to area ${hex(to)}`, x, y});
+    at.set(`${x},${y}`, {e, a});
   }
   const svg = svgDoc(w, h, g('warps', warps) + g('grid', gridLines(w, h)));
   const cell = (x, y) => {
@@ -62,15 +73,16 @@ function renderParts(d, parts, w, h, title, extra) {
     if (!pt) return null;
     const {a, ox, oy} = pt, v = a.bytes[(y - oy) * a.width + (x - ox)], wp = at.get(`${x},${y}`);
     if (wp) {
-      const t = d.areas[wp.to];
-      return {title: `Way to ${areaName(d, wp.to)}`, body: p(`A warp (FORMATS.md 3). Where in the destination it puts you is not decoded yet.`),
-        links: [{label: `Go to ${areaName(d, wp.to)}`, map: wp.pl.map, focus: [wp.pl.ox + t.width / 2, wp.pl.oy + t.height / 2]}]};
+      const {text, link} = arrival(d, wp.e), ent = wp.e.entrance !== undefined;
+      return {title: ent ? `Entrance ${wp.e.entrance}: area ${hex(wp.e.value)}` : `Way to ${areaName(d, wp.e.value)}`,
+        body: p(text) + p(`<span class="muted">${ent ? `Overworld entrance ${wp.e.entrance} (FORMATS.md 6).` : `A warp, arrival ${wp.e.arrive} (FORMATS.md 3, 6).`} Square (${x - ox}, ${y - oy}).</span>`),
+        links: [link]};
     }
     return {title: `Metatile ${hex(v)}`, body: p(`<span class="muted">${esc(areaName(d, a.id))}, square (${x - ox}, ${y - oy}).</span>`), links: []};
   };
   const nw = parts.reduce((s, q) => s + q.a.entries.filter(e => e.kind === 3).length, 0);
-  const info = `<h3>${esc(title)}</h3>${extra}<p>${nw} warps.</p><p class="muted">Areas ${parts.map(q => hex(q.a.id)).join(', ')}. ` +
-    `People, monsters and objects are in the area records too, but their formats are not decoded yet.</p>`;
+  const info = `<h3>${esc(title)}</h3>${extra}<p>${nw} ${parts[0].a.id === 'britannia' ? 'entrances' : 'warps'}.</p>` +
+    `<p class="muted">People, monsters and objects are in the area records too, but their formats are not decoded yet.</p>`;
   const layers = [{id: 'warps', name: 'Warps', swatch: swatch(ring(0, 0, C.warp))}, {id: 'grid', name: 'Grid', swatch: gridSwatch, on: false}];
   return {title, subtitle: 'Ultima: Runes of Virtue II', width: w, height: h, native: 16, images: draw(d, parts, w, h), svg, cell, features, info, layers};
 }
@@ -88,9 +100,9 @@ export default {
   async render(mapId) {
     const d = await load();
     if (mapId === 'britannia') {
-      const n = worldSize(d);
-      return renderParts(d, d.overworld.sections.map((_, k) => sectionAt(d, k)), n, n, 'Britannia',
-        p('Nine areas (00–08), each 32 × 32, three a row; neighbours overlap by 9 squares. The overworld’s entrances (to towns, castles and dungeons) are listed by index in the ROM; where they sit is not decoded yet.'));
+      const b = d.britannia ||= britannia(d);
+      return renderParts(d, [{a: b, ox: 0, oy: 0}], b.width, b.height, 'Britannia',
+        p('Nine areas (00–08), each 32 × 32, three a row; neighbours overlap by 9 squares and the map wraps around: walking off the east edge brings you back in the west. The rings are the 24 entrances to towns, castles and dungeons.'));
     }
     const id = parseInt(mapId.replace(/^a/, ''), 16), a = d.areas[id] || d.areas[0x5E];
     if (d.isSection(a.id)) return this.render('britannia');

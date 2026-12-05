@@ -56,7 +56,7 @@ function decode(data) {
   const n = rest[0] & 0x7F;
   for (let k = 0; k < n; k++) {
     const [b0, b1, b2] = rest.subarray(1 + 3 * k, 4 + 3 * k);
-    a.entries.push({x: b0 & 31, y: b1 & 31, kind: b1 >> 6, arrive: b0 >> 5 | (b1 & 0x20) >> 2, value: b2});
+    a.entries.push({x: b0 & 31, y: b1 & 31, kind: b1 >> 6, arrive: (b0 >> 5) << 1 | (b1 >> 5) & 1, value: b2});   // arrival: FORMATS.md 3
   }
   return a;
 }
@@ -66,8 +66,31 @@ for (let id = 0; id < NAREAS; id++) {
   const r = record(id), a = decode(r.data);
   areas.push({id, bank: r.bank, addr: r.addr, length: r.data.length, ...a});
 }
-// the overworld's 24 entrances (3:$69C9): destination areas; where they sit is still open (FORMATS.md 3)
-const ow = off(3, 0x69C9), entrances = Array.from({length: rom[ow] & 0x7F}, (_, k) => rom[ow + 3 + 3 * k]);
+// ---------- Britannia's entrances and where every warp lands (FORMATS.md 1, 6) ----------
+// Britannia is a 69 x 69 torus; overworld positions are global half-cells, cell = ((h + 9) >> 1) mod 69.
+const WORLD = 69, cellOf = h => ((h + 9) >> 1) % WORLD;
+const ow = off(3, 0x69C9), pos = off(1, 0x415F), nEnt = rom[ow] & 0x7F;
+if (rom[pos] !== 2 * nEnt) throw new Error('entrance positions: unexpected count');
+const entrances = Array.from({length: nEnt}, (_, k) => ({index: k, to: rom[ow + 3 + 3 * k], arrive: (rom[ow + 1 + 3 * k] >> 5) << 1 | (rom[ow + 2 + 3 * k] >> 5) & 1,
+  x: cellOf(rom[pos + 1 + 2 * k]), y: cellOf(rom[pos + 2 + 2 * k])}));
+const ALIAS = {0x2D: 0x29, 0x42: 0x2F, 0x56: 0x43, 0x66: 0x57, 0xA6: 0x88, 0xB3: 0xAA};   // upper floors leave by the ground floor's entrance
+const isSection = id => (areas[id].flags & 0x10) !== 0;
+// TakeWarp: arrival 15 keeps the position (stairs between floors on the same grid; wrapped only from an edge); into Britannia, the entrance whose destination is the area
+// left (else entrance `arrival`); elsewhere, the destination's entry `arrival`.
+function landing(from, to, arrive, x, y) {
+  if (arrive === 15) {
+    const f = areas[from], t = areas[to];
+    return {x: x === 0 ? t.width - 1 : x === f.width - 1 ? 0 : x, y: y === 0 ? t.height - 1 : y === f.height - 1 ? 0 : y, same: true};
+  }
+  if (isSection(to)) {
+    const src = ALIAS[from] ?? from, e = entrances.find(e => e.to === src) || entrances[arrive];
+    return {x: e.x, y: e.y};
+  }
+  const t = areas[to].entries[arrive];
+  return {x: t.x, y: t.y};
+}
+for (const a of areas) for (const e of a.entries) if (e.kind === 3) e.land = landing(a.id, e.value, e.arrive, e.x, e.y);
+for (const e of entrances) e.land = landing(0, e.to, e.arrive);
 
 // ---------- tiles.png: the 256 metatiles (FORMATS.md 4), 16 a row; cell value v -> 15:$4000 + 64 v, TL BL TR BR ----------
 {
@@ -85,6 +108,6 @@ const ow = off(3, 0x69C9), entrances = Array.from({length: rom[ow] & 0x7F}, (_, 
   writeFileSync(join(out, 'tiles.png'), png(W, H, b));
 }
 
-writeFileSync(join(out, 'rov2.json'), JSON.stringify({overworld: {sections: [0, 1, 2, 3, 4, 5, 6, 7, 8], columns: 3, step: 23, size: 32}, entrances, areas}));
+writeFileSync(join(out, 'rov2.json'), JSON.stringify({overworld: {sections: [0, 1, 2, 3, 4, 5, 6, 7, 8], columns: 3, step: 23, size: 32, world: WORLD}, entrances, areas}));
 const warps = areas.reduce((s, a) => s + a.entries.filter(e => e.kind === 3).length, 0);
 console.log(`${areas.length} areas, ${areas.reduce((s, a) => s + a.entries.length, 0)} entries (${warps} warps), ${entrances.length} overworld entrances -> ${out}`);

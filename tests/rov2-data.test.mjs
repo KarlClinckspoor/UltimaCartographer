@@ -30,7 +30,29 @@ check(`3,163 entries (got ${entries.length})`, entries.length === 3163);
 check(`333 warps (got ${warps.length})`, warps.length === 333);
 check('every warp leads to an area', warps.every(e => e.value < d.areas.length));
 check('every warp is inside its area', d.areas.every(a => a.entries.every(e => e.kind !== 3 || e.x < a.width && e.y < a.height)));
-check(`24 overworld entrances (got ${d.entrances.length})`, d.entrances.length === 24 && d.entrances.every(v => v < d.areas.length));
+check(`24 overworld entrances (got ${d.entrances.length})`, d.entrances.length === 24 && d.entrances.every(e => e.to < d.areas.length));
+
+// ---------- where warps land (FORMATS.md 6) ----------
+const W = d.overworld.world, isSection = id => (d.areas[id].flags & 0x10) !== 0;
+const kinds = {entry: 0, britannia: 0, same: 0};
+for (const a of d.areas) for (const e of a.entries) if (e.kind === 3) kinds[e.land.same ? 'same' : isSection(e.value) ? 'britannia' : 'entry']++;
+check(`290 warps land on an entry, 32 in Britannia, 11 keep their square (got ${JSON.stringify(kinds)})`, kinds.entry === 290 && kinds.britannia === 32 && kinds.same === 11);
+const sameBack = d.areas.flatMap(a => a.entries.filter(e => e.kind === 3 && e.land.same &&
+  d.areas[e.value].entries.some(t => t.kind === 3 && t.value === a.id && t.x === e.land.x && t.y === e.land.y)));
+check(`10 of the 11 that keep their square land on stairs straight back; 5D (10, 17) is one-way (got ${sameBack.length})`, sameBack.length === 10);
+check('every landing is inside its map', d.areas.every(a => a.entries.every(e => e.kind !== 3 ||
+  (isSection(e.value) ? e.land.x < W && e.land.y < W : e.land.x < d.areas[e.value].width && e.land.y < d.areas[e.value].height))));
+check('every arrival names an entry of its destination', d.areas.every(a => a.entries.every(e => e.kind !== 3 || e.land.same || isSection(e.value) ||
+  e.arrive < d.areas[e.value].entries.length)));
+const back = d.areas.reduce((n, a) => n + a.entries.filter(e => e.kind === 3 && !e.land.same && !isSection(e.value) &&
+  d.areas[e.value].entries.some(t => t.kind === 3 && t.value === a.id && t.x === e.land.x && t.y === e.land.y)).length, 0);
+check(`240 warps land on a warp that leads straight back (got ${back})`, back === 240);
+const lb = d.entrances.find(e => e.to === 0x5D);
+check(`Lord British's castle (5D) is entrance 1, on cell (26, 36) (got ${lb && [lb.index, lb.x, lb.y]})`, lb && lb.index === 1 && lb.x === 26 && lb.y === 36);
+check('leaving the castle (5D, warp at 21,27) lands on its entrance', d.areas[0x5D].entries.some(e => e.x === 21 && e.y === 27 && e.land.x === 26 && e.land.y === 36));
+check('every entrance leads to an area and lands on an entry there', d.entrances.every(e => !isSection(e.to) && e.land.x < d.areas[e.to].width && e.land.y < d.areas[e.to].height));
+const sameSpot = new Set(d.entrances.map(e => `${e.x},${e.y}`));
+check('the 24 entrances are on 24 different cells', sameSpot.size === 24);
 
 // ---------- Britannia: neighbouring sections share 9 columns or rows, cell for cell (FORMATS.md 1) ----------
 const {sections, columns, step, size} = d.overworld, cell = (k, x, y) => d.areas[sections[k]].cells.substr(2 * (y * size + x), 2);
@@ -43,6 +65,15 @@ for (let k = 0; k < sections.length; k++) {
   }
 }
 check(`the sections' overlaps agree (${same} of ${total} cells)`, same === total && total === 12 * 9 * 32);
+// and the map wraps: placed on a 69 x 69 torus, every cell written twice agrees
+const torus = new Map();
+let clash = 0;
+sections.forEach((id, k) => { for (let i = 0; i < size * size; i++) {
+  const key = `${((k % columns) * step + i % size) % W},${(Math.floor(k / columns) * step + Math.floor(i / size)) % W}`, v = cell(k, i % size, Math.floor(i / size));
+  if (torus.has(key) && torus.get(key) !== v) clash++;
+  torus.set(key, v);
+} });
+check(`Britannia wraps at 69 (${torus.size} cells, ${clash} clashes)`, torus.size === W * W && clash === 0);
 
 console.log(`${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

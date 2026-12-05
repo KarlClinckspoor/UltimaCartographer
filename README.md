@@ -47,7 +47,7 @@ block ES modules over `file://`.)
 | `js/games/u6/`, `js/games/se/`, `js/games/md/` | Each game's tables for the engine (level names, entrances, readable objects) |
 | `js/games/rov1/index.js` | Ultima: Runes of Virtue (Game Boy): Britannia's four overworld areas joined into one map, and every area of the three area sets, with people, their talk, monsters, warps and triggers |
 | `data/rov1/` | Extracted from the ROM by `tools/extract-rov1.mjs`: areas, talk and the font as JSON, metatiles, sprites and the font as PNGs |
-| `js/games/rov2/index.js` | Ultima: Runes of Virtue II (Game Boy): Britannia's nine overworld sections joined into one map, and all 184 areas, with their warps |
+| `js/games/rov2/index.js` | Ultima: Runes of Virtue II (Game Boy): Britannia's nine overworld sections joined into one map with its 24 entrances, and all 184 areas, with their warps and where each lands |
 | `data/rov2/` | Extracted from the ROM by `tools/extract-rov2.mjs`: areas as JSON, the 256 metatiles as a PNG |
 | `data/u3/`, `data/u4/`, `data/u5/` | Extracted by `tools/extract-u3.mjs`, `tools/extract-u4.mjs` and `tools/extract-u5.mjs` |
 | `js/lib/draw.js` | Drawing helpers shared by game modules (U2 onwards) |
@@ -135,8 +135,9 @@ Britannia leads to a ladder whose way back returns to the same square. The Runes
 rov1_decompiled's FORMATS.md counts (areas per set, creatures, people, placed tiles, prices, triggers, talk ids),
 that every warp leads to an area, that every person has a line for the square they stand on, and that every
 character the talk texts print has a glyph in the game's font. The Runes of Virtue II test checks rov2_decompiled's
-FORMATS.md counts (areas and their sizes, entries, warps, overworld entrances), that every warp leads to an area,
-and that Britannia's sections agree on every square they share.
+FORMATS.md counts (areas and their sizes, entries, warps, overworld entrances), that every warp leads to an area
+and lands inside it (240 on a warp straight back), that Lord British's castle and its entrance link both ways, and
+that Britannia's sections agree on every square they share and wrap at 69.
 
 ## Akalabeth notes
 
@@ -293,10 +294,11 @@ as small labels in a corner of the cell.
 
 - The Game Boy version (USA). Areas are 16 or 32 squares wide and high (16 × 16 pixels each). Britannia is nine
   32 × 32 areas (00–08), three a row, that overlap by 9 squares; the game loads one at a time as you walk, and here
-  they're joined into one 78 × 78 map.
-- Warps are drawn and link to their destination area. Where a warp puts you inside the destination, where the
-  overworld's 24 entrances sit, the game's place names, and people, monsters and objects are not decoded yet, so
-  areas are listed by number.
+  they're joined into one map. The world wraps around (walk off the east edge and you come back in the west), so it's
+  69 × 69 squares.
+- Warps and the overworld's 24 entrances are drawn, and each links to the square it puts you on (checked in an
+  emulator for every warp). The game's place names, and people, monsters and objects, are not decoded yet, so areas
+  are listed by number.
 - Formats from [rov2_decompiled](https://github.com/KarlClinckspoor/rov2_decompiled)'s `docs/FORMATS.md`.
 
 ## Ultima VIII notes
