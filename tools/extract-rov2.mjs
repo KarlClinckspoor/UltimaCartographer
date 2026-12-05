@@ -1,0 +1,90 @@
+// Ultima: Runes of Virtue II (Game Boy, USA): reads the ROM and writes what the site needs to data/rov2/.
+// Usage: node tools/extract-rov2.mjs <Ultima - Runes of Virtue II (USA).gb>
+// Formats: rov2_decompiled/docs/FORMATS.md (section numbers below). Ports tools/rov2_maps.py of that repo.
+import {readFileSync, writeFileSync, mkdirSync} from 'node:fs';
+import {join, dirname} from 'node:path';
+import {fileURLToPath} from 'node:url';
+import {createHash} from 'node:crypto';
+import {png} from './png.mjs';
+
+const [romPath] = process.argv.slice(2);
+if (!romPath) { console.error('usage: node tools/extract-rov2.mjs <rom.gb>'); process.exit(1); }
+const SHA1 = '99c4fbf832edb9b58960ec744ae784b55c7d63d2';
+const rom = readFileSync(romPath);
+if (createHash('sha1').update(rom).digest('hex') !== SHA1) throw new Error(`not Ultima - Runes of Virtue II (USA): expected SHA-1 ${SHA1}`);
+const out = join(dirname(fileURLToPath(import.meta.url)), '..', 'data', 'rov2');
+mkdirSync(out, {recursive: true});
+
+const off = (bank, a) => a < 0x4000 ? a : bank * 0x4000 + a - 0x4000;
+const SHADES = [[255, 255, 255], [170, 170, 170], [85, 85, 85], [0, 0, 0]];
+const NAREAS = 0xB8, SPLIT = 0x59;
+
+// ---------- the record chains (FORMATS.md 1) ----------
+// A pointer past $7FFF continues at $4000 of the next bank: 14 is followed by 10, any other bank by the one below.
+class Stream {
+  constructor(bank, addr) { this.bank = bank; this.addr = addr; }
+  fix() { if (this.addr >= 0x8000) { this.addr -= 0x4000; this.bank = this.bank === 14 ? 10 : this.bank - 1; } }
+  byte() { const v = rom[off(this.bank, this.addr)]; this.addr++; this.fix(); return v; }
+}
+function record(area) {
+  const s = area < SPLIT ? new Stream(14, 0x4000) : new Stream(8, 0x4000);
+  for (let i = 0; i < (area < SPLIT ? area : area - SPLIT); i++) { const n = s.byte() << 8 | s.byte(); s.addr += n; s.fix(); }
+  const n = s.byte() << 8 | s.byte(), at = [s.bank, s.addr];
+  return {bank: at[0], addr: at[1], data: Uint8Array.from({length: n}, () => s.byte())};
+}
+
+// ---------- one record (FORMATS.md 2-3) ----------
+function decode(data) {
+  const flags = data[0], npal = data[2], pal = [...data.subarray(3, 3 + npal)];
+  const w = flags & 1 ? 32 : 16, h = flags & 2 ? 32 : 16;
+  let pos = 4 + npal, cur = data[3 + npal], left = 8;
+  const bits = k => {
+    let v = 0;
+    for (let i = 0; i < k; i++) { v = v << 1 | cur >> 7; cur = (cur << 1) & 255; if (--left === 0) { cur = data[pos++]; left = 8; } }
+    return v;
+  };
+  const cells = new Uint8Array(w * h);
+  for (let i = 0; i < w * h; i++) {   // prefix code: 2 bits 0-2; 3 -> 3 bits 3-9; 7 -> 4 bits 10-24; 15 -> 6 bits 25-88
+    let v = bits(2), base = 0;
+    if (v === 3) { v = bits(3); base = 3; if (v === 7) { v = bits(4); base = 10; if (v === 15) { v = bits(6); base = 25; } } }
+    if (base + v >= npal) throw new Error('palette index out of range');
+    cells[i] = pal[base + v];
+  }
+  const a = {flags, width: w, height: h, cells: Buffer.from(cells).toString('hex'), entries: []};
+  const rest = data.subarray(left === 8 ? pos - 1 : pos);
+  if (flags & 0x10) return a;   // the overworld sections: their lists come from 3:$69C9
+  const n = rest[0] & 0x7F;
+  for (let k = 0; k < n; k++) {
+    const [b0, b1, b2] = rest.subarray(1 + 3 * k, 4 + 3 * k);
+    a.entries.push({x: b0 & 31, y: b1 & 31, kind: b1 >> 6, arrive: b0 >> 5 | (b1 & 0x20) >> 2, value: b2});
+  }
+  return a;
+}
+
+const areas = [];
+for (let id = 0; id < NAREAS; id++) {
+  const r = record(id), a = decode(r.data);
+  areas.push({id, bank: r.bank, addr: r.addr, length: r.data.length, ...a});
+}
+// the overworld's 24 entrances (3:$69C9): destination areas; where they sit is still open (FORMATS.md 3)
+const ow = off(3, 0x69C9), entrances = Array.from({length: rom[ow] & 0x7F}, (_, k) => rom[ow + 3 + 3 * k]);
+
+// ---------- tiles.png: the 256 metatiles (FORMATS.md 4), 16 a row; cell value v -> 15:$4000 + 64 v, TL BL TR BR ----------
+{
+  const W = 256, H = 256, b = Buffer.alloc(W * H * 3);
+  for (let v = 0; v < 256; v++) {
+    const o = off(15, 0x4000) + 64 * v;
+    [[0, 0], [0, 8], [8, 0], [8, 8]].forEach(([tx, ty], t) => {
+      for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) {
+        const lo = rom[o + 16 * t + 2 * y], hi = rom[o + 16 * t + 2 * y + 1], c = ((hi >> (7 - x)) & 1) << 1 | ((lo >> (7 - x)) & 1);
+        const p = ((16 * (v >> 4) + ty + y) * W + 16 * (v & 15) + tx + x) * 3;
+        b[p] = SHADES[c][0]; b[p + 1] = SHADES[c][1]; b[p + 2] = SHADES[c][2];
+      }
+    });
+  }
+  writeFileSync(join(out, 'tiles.png'), png(W, H, b));
+}
+
+writeFileSync(join(out, 'rov2.json'), JSON.stringify({overworld: {sections: [0, 1, 2, 3, 4, 5, 6, 7, 8], columns: 3, step: 23, size: 32}, entrances, areas}));
+const warps = areas.reduce((s, a) => s + a.entries.filter(e => e.kind === 3).length, 0);
+console.log(`${areas.length} areas, ${areas.reduce((s, a) => s + a.entries.length, 0)} entries (${warps} warps), ${entrances.length} overworld entrances -> ${out}`);

@@ -47,6 +47,8 @@ block ES modules over `file://`.)
 | `js/games/u6/`, `js/games/se/`, `js/games/md/` | Each game's tables for the engine (level names, entrances, readable objects) |
 | `js/games/rov1/index.js` | Ultima: Runes of Virtue (Game Boy): Britannia's four overworld areas joined into one map, and every area of the three area sets, with people, their talk, monsters, warps and triggers |
 | `data/rov1/` | Extracted from the ROM by `tools/extract-rov1.mjs`: areas, talk and the font as JSON, metatiles, sprites and the font as PNGs |
+| `js/games/rov2/index.js` | Ultima: Runes of Virtue II (Game Boy): Britannia's nine overworld sections joined into one map, and all 184 areas, with their warps |
+| `data/rov2/` | Extracted from the ROM by `tools/extract-rov2.mjs`: areas as JSON, the 256 metatiles as a PNG |
 | `data/u3/`, `data/u4/`, `data/u5/` | Extracted by `tools/extract-u3.mjs`, `tools/extract-u4.mjs` and `tools/extract-u5.mjs` |
 | `js/lib/draw.js` | Drawing helpers shared by game modules (U2 onwards) |
 | `tools/png.mjs` | The PNG writer the newer extractors share |
@@ -79,6 +81,7 @@ only if the extractor changes:
     node tools/extract-u7.mjs u7bg "C:/GOG Games/Ultima 7/STATIC"
     node tools/extract-u7.mjs u7si "C:/GOG Games/Ultima 7 - Serpent Isle/STATIC"
     node tools/extract-rov1.mjs "Ultima - Runes of Virtue (USA).gb" ../rov1_decompiled
+    node tools/extract-rov2.mjs "Ultima - Runes of Virtue II (USA).gb"
 
 Ultima VIII is baked by u8edit (the editor in `../U8/Ultima8_Decomp`), not by a script here. From Git
 Bash (keep the redirect: u8edit is a GUI program and its report is lost without it):
@@ -106,6 +109,7 @@ and takes the area names from rov1_decompiled's `areas.csv`; without that checko
     node tests/u6-data.test.mjs
     node tests/u7-data.test.mjs
     node tests/rov1-data.test.mjs
+    node tests/rov2-data.test.mjs
     node tests/drash-maze.test.mjs  Mt. Drash's generator against mazes dumped from VICE and its C port
     node tests/runes.test.mjs       every runic character has a glyph in its game's font
     node --test tests/              all of them, and the ones below
@@ -130,7 +134,9 @@ layouts, map bounds, schedules, Lord British's day, the moonstones, and that eve
 Britannia leads to a ladder whose way back returns to the same square. The Runes of Virtue test checks
 rov1_decompiled's FORMATS.md counts (areas per set, creatures, people, placed tiles, prices, triggers, talk ids),
 that every warp leads to an area, that every person has a line for the square they stand on, and that every
-character the talk texts print has a glyph in the game's font.
+character the talk texts print has a glyph in the game's font. The Runes of Virtue II test checks rov2_decompiled's
+FORMATS.md counts (areas and their sizes, entries, warps, overworld entrances), that every warp leads to an area,
+and that Britannia's sections agree on every square they share.
 
 ## Akalabeth notes
 
@@ -283,6 +289,16 @@ as small labels in a corner of the cell.
   spawn more when stepped on: the popup says what changes.
 - Formats from [rov1_decompiled](https://github.com/KarlClinckspoor/rov1_decompiled)'s `docs/FORMATS.md`.
 
+## Ultima: Runes of Virtue II notes
+
+- The Game Boy version (USA). Areas are 16 or 32 squares wide and high (16 × 16 pixels each). Britannia is nine
+  32 × 32 areas (00–08), three a row, that overlap by 9 squares; the game loads one at a time as you walk, and here
+  they're joined into one 78 × 78 map.
+- Warps are drawn and link to their destination area. Where a warp puts you inside the destination, where the
+  overworld's 24 entrances sit, the game's place names, and people, monsters and objects are not decoded yet, so
+  areas are listed by number.
+- Formats from [rov2_decompiled](https://github.com/KarlClinckspoor/rov2_decompiled)'s `docs/FORMATS.md`.
+
 ## Ultima VIII notes
 
 - PC version, as a new game starts (`SAVEGAME/U8SAVE.000`). u8edit does the hard parts and bakes them
@@ -331,6 +347,7 @@ Garriott and the people of Origin Systems (Akalabeth by Richard Garriott, publis
 | Ultima VI | [u6-decompiled](https://github.com/ergonomy-joe/u6-decompiled) | ergonomy_joe | [KarlClinckspoor/u6-decompiled](https://github.com/KarlClinckspoor/u6-decompiled) |
 | The Savage Empire, Martian Dreams | u6se-, u6md-decompiled, built on u6-decompiled | Karl Clinckspoor | [KarlClinckspoor](https://github.com/KarlClinckspoor) |
 | Ultima: Runes of Virtue | [rov1_decompiled](https://github.com/KarlClinckspoor/rov1_decompiled) | Karl Clinckspoor | [KarlClinckspoor](https://github.com/KarlClinckspoor) |
+| Ultima: Runes of Virtue II | [rov2_decompiled](https://github.com/KarlClinckspoor/rov2_decompiled) | Karl Clinckspoor | [KarlClinckspoor](https://github.com/KarlClinckspoor) |
 | Ultima VII (both parts) | [Ultima7_Decomp](https://github.com/Kitrinx/Ultima7_Decomp) | Kitrinx (Jamie Blanks) | [KarlClinckspoor/Ultima7_Decomp](https://github.com/KarlClinckspoor/Ultima7_Decomp) |
 | Ultima VIII | [Ultima8_Decomp](https://github.com/Kitrinx/Ultima8_Decomp) | Kitrinx (Jamie Blanks) | [Ultima8_DecompPort](https://github.com/KarlClinckspoor/Ultima8_DecompPort), whose editor u8edit bakes the U8 maps |
 | Ultima Underworld I and II | [underworld-exhumed](https://github.com/abedegno/underworld-exhumed) | abedegno | [UltimaUnderworldEditorAvalonia](https://github.com/KarlClinckspoor/UltimaUnderworldEditorAvalonia), which exports the levels |

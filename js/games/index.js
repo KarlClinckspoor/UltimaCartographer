@@ -9,6 +9,7 @@ import u6 from './u6/index.js';
 import se from './se/index.js';
 import md from './md/index.js';
 import rov1 from './rov1/index.js';
+import rov2 from './rov2/index.js';
 import u7bg from './u7bg/index.js';
 import u7si from './u7si/index.js';
 import u8 from './u8/index.js';
@@ -30,6 +31,7 @@ export const GAMES = [
   se,
   md,
   rov1,   // a side story (Game Boy, 1991), placed by its release date
+  rov2,   // its sequel (Game Boy, 1993), placed after it by release date
   uw1,
   u7bg,
   uw2,
