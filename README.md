@@ -298,8 +298,10 @@ as small labels in a corner of the cell.
   69 × 69 squares.
 - Warps and the overworld's 24 entrances are drawn, and each links to the square it puts you on (checked in an
   emulator for every warp). Areas are listed by place: the overworld entrance each belongs to,
-  named where the game names it (its eight caverns, and Lord British's castle); the rest by entrance number. People,
-  monsters and objects are not decoded yet.
+  named where the game names it (its eight caverns, and Lord British's castle); the rest by entrance number.
+- Monsters and people ("actors") are drawn where the area places them, with how many; names come from their
+  sprites, and a few are unsure. Actors with no sprite, standing inside walls, are a separate layer. Items, chests
+  and price tags are not shown yet.
 - Formats from [rov2_decompiled](https://github.com/KarlClinckspoor/rov2_decompiled)'s `docs/FORMATS.md`.
 
 ## Ultima VIII notes

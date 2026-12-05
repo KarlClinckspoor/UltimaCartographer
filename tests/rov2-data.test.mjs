@@ -64,6 +64,12 @@ check('Lord British\'s castle (entrance 1) is areas 5C-5F', d.areas.filter(a => 
 check('every area that leaves for Britannia belongs to exactly the entrance it lands on', d.areas.every(a => a.entries.every(e => e.kind !== 3 || isSection(a.id) || !isSection(e.value) ||
   a.place.length === 1 && d.entrances[a.place[0]].x === e.land.x && d.entrances[a.place[0]].y === e.land.y)));
 
+// ---------- actors (FORMATS.md 8) ----------
+const actors = d.areas.flatMap(a => a.entries.filter(e => e.kind === 1 && e.value < 0x80).map(e => ({...e, a})));
+check(`1,308 actor entries with byte 2 bit 7 clear (got ${actors.length})`, actors.length === 1308);
+check(`113 actor types (got ${new Set(actors.map(e => e.value)).size})`, new Set(actors.map(e => e.value)).size === 113);
+check('every actor entry is inside its area, but the 4 on a random square (field bit 0)', actors.every(e => e.arrive & 1 || e.x < e.a.width && e.y < e.a.height) && actors.filter(e => e.arrive & 1).length === 4);
+
 // ---------- Britannia: neighbouring sections share 9 columns or rows, cell for cell (FORMATS.md 1) ----------
 const {sections, columns, step, size} = d.overworld, cell = (k, x, y) => d.areas[sections[k]].cells.substr(2 * (y * size + x), 2);
 let same = 0, total = 0;
