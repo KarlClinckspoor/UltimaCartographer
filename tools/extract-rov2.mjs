@@ -129,23 +129,31 @@ for (const e of entrances) if (placeNames[e.index]) e.name = placeNames[e.index]
 const OUTDOOR_SCENES = [0x6c, 0x8b, 0x8c, 0xab, 0xae];
 for (const [id, a] of areas.entries()) a.outdoor = a.flags & 0x10 || OUTDOOR_SCENES.includes(id) ? 1 : a.flags & 0x08 ? 2 : 0;
 
-// ---------- tiles.png: the 256 metatiles (FORMATS.md 4), 16 a row, then the 44 outdoor ones of bank 11 (tile 256 + n);
-// cell value v -> 15:$4000 + 64 v, TL BL TR BR ----------
-{
-  const W = 256, H = 304, b = Buffer.alloc(W * H * 3);
-  for (let v = 0; v < 300; v++) {
-    const o = v < 256 ? off(15, 0x4000) + 64 * v : off(11, 0x4000) + 64 * (v - 256);
+// ---------- tiles.png, 16 metatiles a row: the 256 of bank 15 (cell value v, FORMATS.md 4), the 44 outdoor ones of bank 11
+// (tile 256 + n), then from tile 304 the 256 of bank 12, the items' (an item entry with byte 2 = v shows metatile v + $20).
+// sprites.png: the 256 16x16 sprites of bank 13 (an actor of type t shows sprite = byte 1 of its record), colour 0 clear.
+// Every one is four 2bpp tiles, top-left, bottom-left, top-right, bottom-right (FORMATS.md 4, 8, 9).
+function sheet16(list, alpha) {
+  const W = 256, H = 16 * Math.ceil(list.length / 16), ch = alpha ? 4 : 3, b = Buffer.alloc(W * H * ch);
+  list.forEach((o, v) => {
+    if (o === null) return;
     [[0, 0], [0, 8], [8, 0], [8, 8]].forEach(([tx, ty], t) => {
       for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) {
         const lo = rom[o + 16 * t + 2 * y], hi = rom[o + 16 * t + 2 * y + 1], c = ((hi >> (7 - x)) & 1) << 1 | ((lo >> (7 - x)) & 1);
-        const p = ((16 * (v >> 4) + ty + y) * W + 16 * (v & 15) + tx + x) * 3;
+        const p = ((16 * (v >> 4) + ty + y) * W + 16 * (v & 15) + tx + x) * ch;
         b[p] = SHADES[c][0]; b[p + 1] = SHADES[c][1]; b[p + 2] = SHADES[c][2];
+        if (alpha) b[p + 3] = c ? 255 : 0;
       }
     });
-  }
-  writeFileSync(join(out, 'tiles.png'), png(W, H, b));
+  });
+  return png(W, H, b, ch);
 }
+const range = (bank, n) => Array.from({length: n}, (_, i) => off(bank, 0x4000) + 64 * i);
+writeFileSync(join(out, 'tiles.png'), sheet16([...range(15, 256), ...range(11, 44), null, null, null, null, ...range(12, 256)], false));
+writeFileSync(join(out, 'sprites.png'), sheet16(range(13, 256), true));
+// actor type records: 12 bytes at 1:$41F5 + 12 t (FORMATS.md 8); byte 1 is the sprite
+const actorSprites = Array.from({length: 128}, (_, t) => rom[off(1, 0x41F5) + 12 * t + 1]);
 
-writeFileSync(join(out, 'rov2.json'), JSON.stringify({overworld: {sections: [0, 1, 2, 3, 4, 5, 6, 7, 8], columns: 3, step: 23, size: 32, world: WORLD}, entrances, areas}));
+writeFileSync(join(out, 'rov2.json'), JSON.stringify({actorSprites, overworld: {sections: [0, 1, 2, 3, 4, 5, 6, 7, 8], columns: 3, step: 23, size: 32, world: WORLD}, entrances, areas}));
 const warps = areas.reduce((s, a) => s + a.entries.filter(e => e.kind === 3).length, 0);
 console.log(`${areas.length} areas, ${areas.reduce((s, a) => s + a.entries.length, 0)} entries (${warps} warps), ${entrances.length} overworld entrances -> ${out}`);

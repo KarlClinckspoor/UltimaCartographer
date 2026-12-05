@@ -9,12 +9,11 @@ const C = {warp: '#6cc5d9', overworld: '#e0b354', actor: '#e57a7a', hidden: '#b4
 // '(in a wall)': the actor has no sprite and stands inside a wall (probably a trap or trigger; not decoded).
 const ACTORS = {0: "bat", 1: "seahorse", 2: "snake", 3: "rat", 4: "skeleton", 5: "ant", 6: "(in a wall)", 7: "orc", 8: "gremlin", 9: "squid", 11: "slime", 12: "tiger", 13: "mage", 14: "sea snake", 15: "(in a wall)", 16: "boulder", 17: "(in a wall)", 18: "(in a wall)", 19: "wisp", 20: "dragon head", 21: "(in a wall)", 22: "gazer", 23: "top of a large monster", 24: "top of a large monster", 25: "lich", 26: "pirate", 28: "moving wall", 29: "spider", 30: "frog", 31: "skeleton", 32: "ghost", 33: "troll", 34: "(in a wall)", 35: "blob monster", 37: "pirate", 38: "horned rabbit", 39: "(in a wall)", 41: "(in a wall)", 42: "(in a wall)", 43: "(in a wall)", 44: "pirate", 45: "blade trap", 46: "saw trap", 47: "boat", 48: "boulder", 51: "chest", 52: "box", 57: "locked door", 58: "bat", 59: "reaper", 60: "skeleton", 61: "skeleton", 62: "gazer", 63: "boulder", 64: "tiger", 67: "sea serpent", 68: "(in a wall)", 70: "zombie", 71: "headless", 72: "boat", 73: "seahorse", 74: "troll", 75: "(in a wall)", 77: "(in a wall)", 78: "(in a wall)", 79: "zombie", 80: "humanoid monster", 81: "boulder", 82: "troll", 83: "peasant", 85: "peasant", 86: "blob", 87: "Lord British", 88: "Sherry, the talking rat", 89: "Chuckles, the jester", 90: "mage", 91: "shopkeeper", 93: "child", 94: "shopkeeper", 95: "shopkeeper", 96: "shopkeeper or baker", 97: "shopkeeper or baker", 98: "shopkeeper", 99: "woman", 100: "shopkeeper or baker", 101: "shopkeeper", 102: "woman", 103: "knight", 104: "shopkeeper or baker", 105: "woman", 106: "shopkeeper", 107: "shopkeeper", 108: "shopkeeper", 109: "shopkeeper or baker", 110: "shopkeeper", 111: "girl", 112: "mage", 113: "shopkeeper or baker", 114: "woman", 115: "woman", 116: "shopkeeper", 117: "woman", 118: "knight", 119: "woman", 120: "shopkeeper", 121: "shopkeeper or baker", 122: "wizard", 123: "(in a wall)", 124: "(in a wall)", 125: "shopkeeper"};
 // Entries of kinds 0 and 2 (FORMATS.md 9), named from what the emulator shows on their square: rov2_decompiled's objects.csv.
-const ITEMS = {0: "soup", 1: "potion", 5: "gem", 6: "heart key", 7: "key", 9: "leather armour", 10: "chainmail", 12: "door", 13: "shield", 16: "sword", 18: "axe", 19: "crossbow", 20: "bow", 22: "pendant", 23: "staff", 26: "ring", 27: "goblet", 28: "bugle", 30: "potion?", 31: "cheese", 34: "fly swatter?", 130: "chest", 131: "chest", 136: "chest", 158: "chest", 227: "secret door"};   // what shows on the square; values whose square shows only floor, dirt, a bridge or a pillar are left out
-const SECRET = new Set([2, 3, 4, 8, 15, 24, 29, 33, 35, 36]);   // kind 0, nothing visible, replaces a wall square
+const ITEMS = {0: "soup", 1: "potion", 2: "heart", 3: "star", 4: "coin", 5: "gem", 6: "heart key", 7: "key", 8: "key", 9: "leather armour", 10: "chainmail", 12: "door", 13: "shield", 16: "sword", 18: "axe", 19: "crossbow", 20: "bow", 22: "pendant", 23: "staff", 26: "ring", 27: "goblet", 28: "bugle", 29: "hammer", 30: "potion?", 31: "cheese", 33: "boots", 34: "fly swatter?", 130: "chest", 131: "chest", 136: "chest", 158: "chest"};   // names by eye; byte 2 < $80 is drawn as its bank-12 picture
 const SPOTS = {0: "price tag 5", 1: "price tag 10", 2: "price tag 15", 4: "price tag 25", 5: "price tag 35", 6: "price tag 50", 7: "price tag 60", 10: "price tag 7", 11: "price tag 1", 35: "web", 64: "sign", 66: "web?", 80: "boulder", 88: "piano", 130: "stone head", 162: "stone head", 192: "stone", 208: "mushroom"};
 const objectsOf = a => a.entries.filter(e => (e.kind === 0 || e.kind === 2) && e.x < a.width && e.y < a.height).map(e => {
-  const name = e.kind === 0 ? ITEMS[e.value] || (SECRET.has(e.value) ? 'possible secret passage' : null) : SPOTS[e.value] || null;
-  return name && {e, name, layer: e.kind === 2 ? (name.startsWith('price') ? 'prices' : 'spots') : SECRET.has(e.value) ? 'secrets' : 'items'};
+  const name = e.kind === 0 ? ITEMS[e.value] || (e.value < 0x80 ? 'item' : null) : SPOTS[e.value] || null;
+  return name && {e, name, layer: e.kind === 2 ? (name.startsWith('price') ? 'prices' : 'spots') : 'items'};
 }).filter(Boolean);
 const actorName = t => ACTORS[t] && ACTORS[t] !== '(in a wall)' ? ACTORS[t] : null;
 // byte 2 bit 7 set: not created by the area's set-up (FORMATS.md 8); the 4-bit field gives the count, field >> 1, plus 1.
@@ -24,8 +23,8 @@ const randomActors = a => a.entries.filter(e => e.kind === 1 && e.value < 0x80 &
 
 let loaded = null, loading = null;
 const load = () => loading ||= (async () => {
-  const [d, tiles] = await Promise.all([json(new URL('rov2.json', DATA), 'run tools/extract-rov2.mjs'), image(new URL('tiles.png', DATA))]);
-  d.tiles = tiles;
+  const [d, tiles, sprites] = await Promise.all([json(new URL('rov2.json', DATA), 'run tools/extract-rov2.mjs'), image(new URL('tiles.png', DATA)), image(new URL('sprites.png', DATA))]);
+  d.tiles = tiles; d.sprites = sprites;
   for (const a of d.areas) a.bytes = Uint8Array.from(a.cells.match(/../g), b => parseInt(b, 16));
   d.isSection = id => d.overworld.sections.includes(id);
   d.groups = groups(d);
@@ -73,16 +72,24 @@ function tileOf(v, set) {
   return base < 0 ? v : 256 + v - base + (set === 2 ? 0x16 : 0);
 }
 
+// The map, then what the area puts on it, each on an image of its own (a layer): items (an item entry with byte 2 = v
+// replaces its square with metatile v + $20 of bank 12, tile 304 + v + $20 here: FORMATS.md 9), actors and hidden
+// actors (the sprite in byte 1 of the type's record, FORMATS.md 8; hidden ones half see-through).
+const ITEM_TILE = 304 + 0x20;
 function draw(d, parts, w, h) {
-  const c = canvas(w * 16, h * 16), x = c.getContext('2d');
-  x.imageSmoothingEnabled = false;
+  const layers = ['', 'items', 'actors', 'hidden'].map(layer => { const c = canvas(w * 16, h * 16), x = c.getContext('2d'); x.imageSmoothingEnabled = false; return {c, x, layer}; });
+  const [base, items, actors, hidden] = layers.map(l => l.x);
+  const blit = (x, sheet, n, cx, cy) => x.drawImage(sheet, (n & 15) * 16, (n >> 4) * 16, 16, 16, cx * 16, cy * 16, 16, 16);
   for (const {a, ox, oy} of parts) {
-    for (let i = 0; i < a.bytes.length; i++) {
-      const v = tileOf(a.bytes[i], a.outdoor);
-      x.drawImage(d.tiles, (v & 15) * 16, (v >> 4) * 16, 16, 16, (ox + i % a.width) * 16, (oy + Math.floor(i / a.width)) * 16, 16, 16);
+    for (let i = 0; i < a.bytes.length; i++) blit(base, d.tiles, tileOf(a.bytes[i], a.outdoor), ox + i % a.width, oy + Math.floor(i / a.width));
+    for (const e of a.entries) if (e.kind === 0 && e.value < 0x80 && e.x < a.width && e.y < a.height) blit(items, d.tiles, ITEM_TILE + e.value, ox + e.x, oy + e.y);
+    for (const e of actorsOf(a)) {
+      const hid = !actorName(e.value), x = hid ? hidden : actors;
+      x.globalAlpha = hid ? .55 : 1;
+      blit(x, d.sprites, d.actorSprites[e.value], ox + e.x, oy + e.y);
     }
   }
-  return [{src: c.toDataURL()}];
+  return layers.map(({c, layer}) => layer ? {src: c.toDataURL(), layer} : {src: c.toDataURL()});
 }
 
 function renderParts(d, parts, w, h, title, extra) {
@@ -100,25 +107,25 @@ function renderParts(d, parts, w, h, title, extra) {
   for (const {a, ox, oy} of parts) for (const e of actorsOf(a)) {
     const x = ox + e.x, y = oy + e.y, n = (e.arrive >> 1) + 1, name = actorName(e.value);
     if (name) {
-      actors += ring(x, y, C.actor, '', .06) + (n > 1 ? label(x + .85, y + .95, `×${n}`, .38, C.actor, 'end') : '');
+      actors += (n > 1 ? label(x + .85, y + .95, `×${n}`, .38, C.actor, 'end') : '');
       features.push({name: `${name[0].toUpperCase()}${name.slice(1)}${n > 1 ? ` ×${n}` : ''}`, x, y});
     } else hidden += ring(x, y, C.hidden, '.15 .1', .05);
     if (!who.has(`${x},${y}`)) who.set(`${x},${y}`, []);
     who.get(`${x},${y}`).push({e, n, name});
   }
-  const lay = {items: '', prices: '', spots: '', secrets: ''}, things = new Map();
+  const lay = {items: '', prices: '', spots: ''}, things = new Map();
   for (const {a, ox, oy} of parts) for (const o of objectsOf(a)) {
     const x = ox + o.e.x, y = oy + o.e.y;
-    lay[o.layer] += ring(x, y, C[o.layer], o.layer === 'secrets' ? '.15 .1' : '', .06);
-    if (o.layer !== 'secrets') features.push({name: o.name[0].toUpperCase() + o.name.slice(1), x, y});
+    if (!(o.layer === 'items' && o.e.kind === 0 && o.e.value < 0x80)) lay[o.layer] += ring(x, y, C[o.layer], '', .06);
+    features.push({name: o.name[0].toUpperCase() + o.name.slice(1), x, y});
     if (!things.has(`${x},${y}`)) things.set(`${x},${y}`, []);
     things.get(`${x},${y}`).push(o);
   }
-  const svg = svgDoc(w, h, g('warps', warps) + g('items', lay.items) + g('prices', lay.prices) + g('spots', lay.spots) + g('secrets', lay.secrets) +
+  const svg = svgDoc(w, h, g('warps', warps) + g('items', lay.items) + g('prices', lay.prices) + g('spots', lay.spots) +
     g('actors', actors) + g('hidden', hidden) + g('grid', gridLines(w, h)));
-  const thingText = list => list.map(o => p(`${esc(o.name[0].toUpperCase() + o.name.slice(1))} <span class="muted">(entry of kind ${o.e.kind}, value ${hex(o.e.value)}${o.layer === 'secrets' ? '; nothing shows, and it replaces a wall square: in one area such a square was checked to let the player through' : ''})</span>`)).join('');
+  const thingText = list => list.map(o => p(`${esc(o.name[0].toUpperCase() + o.name.slice(1))} <span class="muted">(entry of kind ${o.e.kind}, value ${hex(o.e.value)})</span>`)).join('');
   const actorText = list => list.map(({e, n, name}) => name ? `${n > 1 ? `${n} × ` : 'A '}${esc(name)} <span class="muted">(actor type ${e.value})</span>`
-    : `Actor type ${e.value}${n > 1 ? ` ×${n}` : ''}: no sprite; it stands in a wall (probably a trap or trigger, not decoded yet).`).map(t => p(t)).join('');
+    : `Actor type ${e.value}${n > 1 ? ` ×${n}` : ''}: not seen on screen; it stands in a wall (probably a trap or trigger, not decoded yet). Drawn half see-through with the sprite its record names.`).map(t => p(t)).join('');
   const cell = (x, y) => {
     const pt = parts.find(q => x >= q.ox && x < q.ox + q.a.width && y >= q.oy && y < q.oy + q.a.height);
     if (!pt) return null;
@@ -145,9 +152,8 @@ function renderParts(d, parts, w, h, title, extra) {
   const info = `<h3>${esc(title)}</h3>${extra}<p>${nw} ${parts[0].a.id === 'britannia' ? 'entrances' : 'warps'}${na ? `, ${na} actors (monsters, people and moving things)` : ''}.</p>` +
     `<p class="muted">Names come from what the game shows; a few are unsure. Invisible spots (likely triggers) are in the area records too, but are not decoded yet.</p>`;
   const layers = [{id: 'warps', name: 'Warps', swatch: swatch(ring(0, 0, C.warp))}, {id: 'actors', name: 'Monsters and people', swatch: swatch(ring(0, 0, C.actor, '', .06))},
-    {id: 'items', name: 'Items and chests', swatch: swatch(ring(0, 0, C.items, '', .06))}, {id: 'prices', name: 'Price tags', swatch: swatch(ring(0, 0, C.prices, '', .06)), on: false},
+    {id: 'items', name: 'Items', swatch: swatch(ring(0, 0, C.items, '', .06))}, {id: 'prices', name: 'Price tags', swatch: swatch(ring(0, 0, C.prices, '', .06)), on: false},
     {id: 'spots', name: 'Signs, statues and other spots', swatch: swatch(ring(0, 0, C.spots, '', .06))},
-    {id: 'secrets', name: 'Possible secret passages', swatch: swatch(ring(0, 0, C.secrets, '.15 .1', .06)), on: false},
     {id: 'hidden', name: 'Hidden actors (in walls)', swatch: swatch(ring(0, 0, C.hidden, '.15 .1', .05)), on: false}, {id: 'grid', name: 'Grid', swatch: gridSwatch, on: false}];
   return {title, subtitle: 'Ultima: Runes of Virtue II', width: w, height: h, native: 16, images: draw(d, parts, w, h), svg, cell, features, info, layers};
 }
