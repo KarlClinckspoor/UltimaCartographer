@@ -10,12 +10,29 @@ const C = {warp: '#6cc5d9', overworld: '#e0b354', actor: '#e57a7a', hidden: '#b4
 const ACTORS = {0: "bat", 1: "seahorse", 2: "snake", 3: "rat", 4: "skeleton", 5: "ant", 6: "(in a wall)", 7: "orc", 8: "gremlin", 9: "squid", 11: "slime", 12: "tiger", 13: "mage", 14: "sea snake", 15: "(in a wall)", 16: "boulder", 17: "(in a wall)", 18: "(in a wall)", 19: "wisp", 20: "dragon head", 21: "(in a wall)", 22: "gazer", 23: "top of a large monster", 24: "top of a large monster", 25: "lich", 26: "pirate", 28: "moving wall", 29: "spider", 30: "frog", 31: "skeleton", 32: "ghost", 33: "troll", 34: "(in a wall)", 35: "blob monster", 37: "pirate", 38: "horned rabbit", 39: "(in a wall)", 41: "(in a wall)", 42: "(in a wall)", 43: "(in a wall)", 44: "pirate", 45: "blade trap", 46: "saw trap", 47: "boat", 48: "boulder", 51: "chest", 52: "box", 57: "locked door", 58: "bat", 59: "reaper", 60: "skeleton", 61: "skeleton", 62: "gazer", 63: "boulder", 64: "tiger", 67: "sea serpent", 68: "(in a wall)", 70: "zombie", 71: "headless", 72: "boat", 73: "seahorse", 74: "troll", 75: "(in a wall)", 77: "(in a wall)", 78: "(in a wall)", 79: "zombie", 80: "humanoid monster", 81: "boulder", 82: "troll", 83: "peasant", 85: "peasant", 86: "blob", 87: "Lord British", 88: "Sherry, the talking rat", 89: "Chuckles, the jester", 90: "mage", 91: "shopkeeper", 93: "child", 94: "shopkeeper", 95: "shopkeeper", 96: "shopkeeper or baker", 97: "shopkeeper or baker", 98: "shopkeeper", 99: "woman", 100: "shopkeeper or baker", 101: "shopkeeper", 102: "woman", 103: "knight", 104: "shopkeeper or baker", 105: "woman", 106: "shopkeeper", 107: "shopkeeper", 108: "shopkeeper", 109: "shopkeeper or baker", 110: "shopkeeper", 111: "girl", 112: "mage", 113: "shopkeeper or baker", 114: "woman", 115: "woman", 116: "shopkeeper", 117: "woman", 118: "knight", 119: "woman", 120: "shopkeeper", 121: "shopkeeper or baker", 122: "wizard", 123: "(in a wall)", 124: "(in a wall)", 125: "shopkeeper"};
 // Entries of kinds 0 and 2 (FORMATS.md 9), named from what the emulator shows on their square: rov2_decompiled's objects.csv.
 const ITEMS = {0: "soup", 1: "potion", 2: "heart", 3: "star", 4: "coin", 5: "gem", 6: "heart key", 7: "key", 8: "key", 9: "leather armour", 10: "chainmail", 12: "door", 13: "shield", 16: "sword", 18: "axe", 19: "crossbow", 20: "bow", 22: "pendant", 23: "staff", 26: "ring", 27: "goblet", 28: "bugle", 29: "hammer", 30: "potion?", 31: "cheese", 33: "boots", 34: "fly swatter?", 130: "chest", 131: "chest", 136: "chest", 158: "chest"};   // names by eye; byte 2 < $80 is drawn as its bank-12 picture
-const SPOTS = {0: "price tag 5", 1: "price tag 10", 2: "price tag 15", 4: "price tag 25", 5: "price tag 35", 6: "price tag 50", 7: "price tag 60", 10: "price tag 7", 11: "price tag 1", 35: "web", 64: "sign", 66: "web?", 80: "boulder", 88: "piano", 130: "stone head", 162: "stone head", 192: "stone", 208: "mushroom"};
+const SPOTS = {0: "price tag 5", 1: "price tag 10", 2: "price tag 15", 4: "price tag 25", 5: "price tag 35", 6: "price tag 50", 7: "price tag 60", 10: "price tag 7", 11: "price tag 1", 35: "web", 64: "sign", 65: "sign", 66: "sign", 67: "sign", 72: "book", 80: "boulder", 88: "piano", 130: "stone head", 162: "stone head", 192: "stone", 208: "mushroom"};
 const objectsOf = a => a.entries.filter(e => (e.kind === 0 || e.kind === 2) && e.x < a.width && e.y < a.height).map(e => {
   const name = e.kind === 0 ? ITEMS[e.value] || (e.value < 0x80 ? 'item' : null) : SPOTS[e.value] || null;
   return name && {e, name, layer: e.kind === 2 ? (name.startsWith('price') ? 'prices' : 'spots') : 'items'};
 }).filter(Boolean);
-const actorName = t => ACTORS[t] && ACTORS[t] !== '(in a wall)' ? ACTORS[t] : null;
+// People with something to say have their name in the talk (FORMATS.md 10): the speaker id is the actor type.
+let TALK = {};
+const actorName = t => TALK[t]?.name || (ACTORS[t] && ACTORS[t] !== '(in a wall)' ? ACTORS[t] : null);
+// Who speaks for a map spot: signs $40-$47 are speakers 1-8, the book $48 speaker 9 (FORMATS.md 10).
+const spotSpeaker = v => v >= 0x40 && v <= 0x48 ? v - 0x3F : null;
+// What a speaker says in area id: the records for that area, else those for any area ($01). Commands become short
+// notes in grey; $00 ends a branch, so each branch starts a new line.
+function talkHtml(sp, id) {
+  if (!sp) return '';
+  const recs = sp.talk.filter(r => r.area === id).length ? sp.talk.filter(r => r.area === id) : sp.talk.filter(r => r.area === 1);
+  const item = n => ITEMS[n - 0x20] ? `the ${ITEMS[n - 0x20]}` : `item ${hex(n)}`;
+  const note = ({cmd, args}) => {
+    const t = cmd === 'if has item' ? `if thou hast ${item(args[0])}` : cmd === 'give item' ? `gives ${item(args[0])}` : cmd === 'take item' ? `takes ${item(args[0])}`
+      : /coins/.test(cmd) ? `${cmd} ${args.map(a => a - 1).join('')}` : cmd === 'then' || cmd === 'else' || cmd === 'do' || cmd === 'show' ? '' : `${cmd}${args.length ? ' ' + args.map(hex).join(' ') : ''}`;
+    return t ? ` <span class="muted">[${esc(t)}]</span> ` : ' ';
+  };
+  return recs.map(r => p(r.text.map(x => typeof x === 'string' ? esc(x) : x.cmd === 'end' ? '<br>' : note(x)).join('').replace(/(<br>\s*)+$/, ''))).join('');
+}
 // byte 2 bit 7 set: not created by the area's set-up (FORMATS.md 8); the 4-bit field gives the count, field >> 1, plus 1.
 // field bit 0: a random square (x - 16, y - 16 from a random cell; none if that is outside the area), so not drawn.
 const actorsOf = a => a.entries.filter(e => e.kind === 1 && e.value < 0x80 && !(e.arrive & 1));
@@ -24,7 +41,7 @@ const randomActors = a => a.entries.filter(e => e.kind === 1 && e.value < 0x80 &
 let loaded = null, loading = null;
 const load = () => loading ||= (async () => {
   const [d, tiles, sprites] = await Promise.all([json(new URL('rov2.json', DATA), 'run tools/extract-rov2.mjs'), image(new URL('tiles.png', DATA)), image(new URL('sprites.png', DATA))]);
-  d.tiles = tiles; d.sprites = sprites;
+  d.tiles = tiles; d.sprites = sprites; TALK = d.talk;
   for (const a of d.areas) a.bytes = Uint8Array.from(a.cells.match(/../g), b => parseInt(b, 16));
   d.isSection = id => d.overworld.sections.includes(id);
   d.groups = groups(d);
@@ -131,11 +148,11 @@ function renderParts(d, parts, w, h, title, extra) {
     if (!pt) return null;
     const {a, ox, oy} = pt, v = a.bytes[(y - oy) * a.width + (x - ox)], wp = at.get(`${x},${y}`), here = who.get(`${x},${y}`), th = things.get(`${x},${y}`);
     if (th && !wp && !here) return {title: th[0].name[0].toUpperCase() + th[0].name.slice(1),
-      body: thingText(th) + p(`<span class="muted">Named from what the game shows on this square (FORMATS.md 9). Square (${x - ox}, ${y - oy}).</span>`), links: []};
+      body: thingText(th) + th.map(o => o.e.kind === 2 && spotSpeaker(o.e.value) ? talkHtml(TALK[spotSpeaker(o.e.value)], a.id) : '').join('') + p(`<span class="muted">Named from what the game shows on this square (FORMATS.md 9). Square (${x - ox}, ${y - oy}).</span>`), links: []};
     if (here && !wp) {
       const named = here.find(q => q.name);
       return {title: named ? `${named.name[0].toUpperCase()}${named.name.slice(1)}` : `Hidden actor`,
-        body: actorText(here) + (th ? thingText(th) : '') + p(`<span class="muted">Placed when the area loads, here and on the free squares around it (FORMATS.md 8). Square (${x - ox}, ${y - oy}).</span>`), links: []};
+        body: actorText(here) + here.map(q => talkHtml(TALK[q.e.value], a.id)).join('') + (th ? thingText(th) : '') + p(`<span class="muted">Placed when the area loads, here and on the free squares around it (FORMATS.md 8). Square (${x - ox}, ${y - oy}).</span>`), links: []};
     }
     if (wp) {
       const {text, link} = arrival(d, wp.e), ent = wp.e.entrance !== undefined;
@@ -150,7 +167,7 @@ function renderParts(d, parts, w, h, title, extra) {
   const rnd = parts.flatMap(q => randomActors(q.a)).map(e => actorName(e.value) || `actor type ${e.value}`);
   if (rnd.length) extra += p(`On a random square when the area loads: ${esc(rnd.join(', '))}.`);
   const info = `<h3>${esc(title)}</h3>${extra}<p>${nw} ${parts[0].a.id === 'britannia' ? 'entrances' : 'warps'}${na ? `, ${na} actors (monsters, people and moving things)` : ''}.</p>` +
-    `<p class="muted">Names come from what the game shows; a few are unsure. Invisible spots (likely triggers) are in the area records too, but are not decoded yet.</p>`;
+    `<p class="muted">People's names and what they and the signs say come from the game's text; other names are by eye, and a few are unsure. Invisible spots (likely triggers) are in the area records too, but are not decoded yet.</p>`;
   const layers = [{id: 'warps', name: 'Warps', swatch: swatch(ring(0, 0, C.warp))}, {id: 'actors', name: 'Monsters and people', swatch: swatch(ring(0, 0, C.actor, '', .06))},
     {id: 'items', name: 'Items', swatch: swatch(ring(0, 0, C.items, '', .06))}, {id: 'prices', name: 'Price tags', swatch: swatch(ring(0, 0, C.prices, '', .06)), on: false},
     {id: 'spots', name: 'Signs, statues and other spots', swatch: swatch(ring(0, 0, C.spots, '', .06))},

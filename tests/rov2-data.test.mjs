@@ -56,7 +56,15 @@ check('the 24 entrances are on 24 different cells', sameSpot.size === 24);
 
 // ---------- places and names (FORMATS.md 7) ----------
 const named = d.areas.filter(a => a.name).map(a => `${a.id.toString(16)}:${a.name}`).join('|');
-check(`the 8 cavern names (got ${named})`, named === '9:The Cavern of Hatred|29:Cavern of Dishonor|2f:Cave of Selfishness|35:Cavern of Injustice|43:The Cavern of Deceit|57:Cavern of Cowardice|6d:The Cavern of Pride|88:Great Stygian Abyss');
+check(`the 8 cavern names and 13 town names (got ${named})`, named === '9:The Cavern of Hatred|b:Britain|d:Trinsic|f:The Lyceum|12:Jhelom|13:Yew|14:New Magincia|15:Skara Brae|16:Minoc|17:Moonglow|1b:Empath Abbey|1e:Serpent\'s Hold|29:Cavern of Dishonor|2e:Buccaneer\'s Den|2f:Cave of Selfishness|35:Cavern of Injustice|43:The Cavern of Deceit|57:Cavern of Cowardice|6d:The Cavern of Pride|88:Great Stygian Abyss|af:Origin');
+
+// ---------- talk (FORMATS.md 10) ----------
+const words = sp => sp.talk.map(r => r.text.filter(x => typeof x === 'string').join('')).join(' ');
+check('46 speakers, each named', Object.keys(d.talk).length === 46 && Object.values(d.talk).every(s => s.name));
+check('the speaker id is the actor type: 87 Lord British, 88 Sherry, 89 Chuckles, 90 Nystul',
+  d.talk[87].name === 'Lord British' && d.talk[88].name === 'Sherry the Mouse' && d.talk[89].name === 'Chuckles the Jester' && d.talk[90].name === 'Nystul the Wizard');
+check('the sign of Yew (area 13) welcomes to the City of Justice', d.talk[1].talk.some(r => r.area === 0x13 && words({talk: [r]}).includes('Welcome to Yew, the City of Justice.')));
+check('every character of the talk decodes', Object.values(d.talk).every(s => !words(s).includes('\uFFFD')));
 const placed = d.areas.filter(a => a.place.length);
 check(`157 areas belong to a place (got ${placed.length})`, placed.length === 157 && placed.every(a => !isSection(a.id)));
 check('area 11 is shared by entrances 1-9', d.areas[0x11].place.join() === '1,2,3,4,5,6,7,8,9');

@@ -117,9 +117,13 @@ const placeOf = {};
   }
   for (const [a, k] of owner) placeOf[a] = [...k].sort((x, y) => x - y);
 }
-for (const a of areas) { a.place = placeOf[a.id] || []; if (caverns[a.id]) a.name = caverns[a.id]; }
+// Town names, from what the people and signs there say (rov2_decompiled FORMATS.md 7, 10): "Welcome to Yew, the City
+// of Justice", the town's lord, and so on.
+const TOWNS = {0x0B: 'Britain', 0x0D: 'Trinsic', 0x12: 'Jhelom', 0x13: 'Yew', 0x14: 'New Magincia', 0x15: 'Skara Brae', 0x16: 'Minoc',
+  0x17: 'Moonglow', 0x0F: 'The Lyceum', 0x1B: 'Empath Abbey', 0x1E: "Serpent's Hold", 0x2E: "Buccaneer's Den", 0xAF: 'Origin'};
+for (const a of areas) { a.place = placeOf[a.id] || []; if (caverns[a.id]) a.name = caverns[a.id]; if (TOWNS[a.id]) a.name = TOWNS[a.id]; }
 // Lord British's castle: the intro ends on "Lord British's Castle..." and play starts in area 5E, entrance 1's place.
-const placeNames = {1: "Lord British's castle"};
+const placeNames = {1: "Lord British's castle", 19: 'The Cavern of Pride'};
 for (const a of areas) if (a.name && a.place.length === 1) placeNames[a.place[0]] ??= a.name;
 for (const e of entrances) if (placeNames[e.index]) e.name = placeNames[e.index];
 
@@ -154,6 +158,45 @@ writeFileSync(join(out, 'sprites.png'), sheet16(range(13, 256), true));
 // actor type records: 12 bytes at 1:$41F5 + 12 t (FORMATS.md 8); byte 1 is the sprite
 const actorSprites = Array.from({length: 128}, (_, t) => rom[off(1, 0x41F5) + 12 * t + 1]);
 
-writeFileSync(join(out, 'rov2.json'), JSON.stringify({actorSprites, overworld: {sections: [0, 1, 2, 3, 4, 5, 6, 7, 8], columns: 3, step: 23, size: 32, world: WORLD}, entrances, areas}));
+// ---------- talk (FORMATS.md 10): 5:$4616, the phrase dictionary up to the first $FF, then one block per speaker: id
+// (= the actor type; signs 1-3 and the book 9 are map spots $40-$48), name up to $FE, then records (area, $01 = any; text)
+// separated by $FE, $FF ending the speaker. Bytes < $46 are characters, $46-$EC phrase n - $46, $ED+ commands.
+const CHARS = {0x01: ' ', 0x26: '.', 0x27: '?', 0x28: ',', 0x29: '!', 0x44: '-', 0x45: "'"};
+for (let i = 0; i < 26; i++) { CHARS[0x0C + i] = String.fromCharCode(65 + i); CHARS[0x2A + i] = String.fromCharCode(97 + i); }
+for (let i = 0; i < 10; i++) CHARS[0x02 + i] = String(i);
+const CMDS = {0xFD: ['set flag', 1], 0xFC: ['clear flag', 1], 0xFB: ['if flag', 1], 0xFA: ['then', 0], 0xF9: ['else', 0], 0xF8: ['if test', 0],
+  0xF7: ['if has item', 1], 0xF6: ['if coins >=', 2], 0xF5: ['pay coins', 2], 0xF4: ['give item', 1], 0xF3: ['add coins', 2], 0xF2: ['take item', 1],
+  0xF1: ['if at', 2], 0xF0: ['menu', 0], 0xEF: ['menu 2', 0], 0xEE: ['show', 2], 0xED: ['do', 1]};
+const phrases = [];
+let to = off(5, 0x4616);
+while (rom[to] !== 0xFF) { let e = to; while (rom[e]) e++; phrases.push(rom.subarray(to, e)); to = e + 1; }
+// text as a list of pieces: strings, and {cmd, args} for commands; branches end with {cmd: 'end'}
+function talkText(b, depth = 0, out = []) {
+  for (let i = 0; i < b.length;) {
+    const c = b[i++];
+    if (c === 0) out.push({cmd: 'end'});
+    else if (c < 0x46) out.push(CHARS[c] ?? '\uFFFD');
+    else if (c < 0xED) { if (depth < 8) talkText(phrases[c - 0x46], depth + 1, out); }
+    else { const [cmd, k] = CMDS[c] || [`cmd ${c.toString(16)}`, 0]; out.push({cmd, args: [...b.subarray(i, i + k)]}); i += k; }
+  }
+  return out;
+}
+const merge = list => list.reduce((acc, x) => typeof x === 'string' && typeof acc[acc.length - 1] === 'string' ? (acc[acc.length - 1] += x, acc) : (acc.push(x), acc), []);
+const talk = {};
+to++;
+while (rom[to] !== 0xFF) {
+  const id = rom[to++]; let e = to;
+  while (rom[e] !== 0xFE && rom[e] !== 0xFF) e++;
+  const name = talkText(rom.subarray(to, e)).filter(x => typeof x === 'string').join('').replace(/,/g, ' ').replace(/ +/g, ' ').trim(), recs = [];
+  while (rom[e] === 0xFE) {
+    to = e + 1; const area = rom[to++]; e = to;
+    while (rom[e] !== 0xFE && rom[e] !== 0xFF) e += 1 + (CMDS[rom[e]] ? CMDS[rom[e]][1] : 0);
+    recs.push({area, text: merge(talkText(rom.subarray(to, e)))});
+  }
+  talk[id] = {name, talk: recs};
+  to = e + 1;
+}
+
+writeFileSync(join(out, 'rov2.json'), JSON.stringify({talk, actorSprites, overworld: {sections: [0, 1, 2, 3, 4, 5, 6, 7, 8], columns: 3, step: 23, size: 32, world: WORLD}, entrances, areas}));
 const warps = areas.reduce((s, a) => s + a.entries.filter(e => e.kind === 3).length, 0);
 console.log(`${areas.length} areas, ${areas.reduce((s, a) => s + a.entries.length, 0)} entries (${warps} warps), ${entrances.length} overworld entrances -> ${out}`);
