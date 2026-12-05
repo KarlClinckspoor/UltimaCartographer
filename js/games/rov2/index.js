@@ -43,7 +43,7 @@ function britannia(d) {
   });
   // the entrances (FORMATS.md 6) are Britannia's warps: entry-shaped so renderParts treats them like any other
   const entries = d.entrances.map(e => ({x: e.x, y: e.y, kind: 3, value: e.to, arrive: e.arrive, land: e.land, entrance: e.index}));
-  return {id: 'britannia', width: n, height: n, bytes, entries};
+  return {id: 'britannia', width: n, height: n, bytes, entries, outdoor: 1};
 }
 
 // The map list is grouped by place (FORMATS.md 7): the overworld entrance an area belongs to, named when the game
@@ -66,12 +66,19 @@ function arrival(d, e) {
   return {text: `Leads to ${esc(name)}, ${where}.`, link: {label: `Go to ${name}`, map, focus: [e.land.x, e.land.y]}};
 }
 
+// Cells drawn from bank 11's outdoor metatiles (FORMATS.md 4): tile 256 + n in tiles.png.
+function tileOf(v, set) {
+  if (!set) return v;
+  const base = v >= 0x11 && v < 0x1f ? 0x11 : v >= 0x2c && v < 0x31 ? 0x1e : v === 0x34 || v === 0x35 ? 0x21 : v === 0x3c ? 0x27 : -1;
+  return base < 0 ? v : 256 + v - base + (set === 2 ? 0x16 : 0);
+}
+
 function draw(d, parts, w, h) {
   const c = canvas(w * 16, h * 16), x = c.getContext('2d');
   x.imageSmoothingEnabled = false;
   for (const {a, ox, oy} of parts) {
     for (let i = 0; i < a.bytes.length; i++) {
-      const v = a.bytes[i];
+      const v = tileOf(a.bytes[i], a.outdoor);
       x.drawImage(d.tiles, (v & 15) * 16, (v >> 4) * 16, 16, 16, (ox + i % a.width) * 16, (oy + Math.floor(i / a.width)) * 16, 16, 16);
     }
   }

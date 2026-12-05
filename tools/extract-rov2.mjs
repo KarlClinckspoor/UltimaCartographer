@@ -123,11 +123,18 @@ const placeNames = {1: "Lord British's castle"};
 for (const a of areas) if (a.name && a.place.length === 1) placeNames[a.place[0]] ??= a.name;
 for (const e of entrances) if (placeNames[e.index]) e.name = placeNames[e.index];
 
-// ---------- tiles.png: the 256 metatiles (FORMATS.md 4), 16 a row; cell value v -> 15:$4000 + 64 v, TL BL TR BR ----------
+// Outdoor graphics (FORMATS.md 4): in an area whose flags have bit 3 or 4 set, cells $11-$1E, $2C-$30, $34, $35 and $3C
+// are drawn from bank 11 instead (0:$14D4): set 1 (metatiles 0-$15) with bit 4, the overworld; set 2 ($16-$2B) with only
+// bit 3. The cutscene loader gives areas $6C, $8B, $8C, $AB and $AE set 1 too (6:$66FA).
+const OUTDOOR_SCENES = [0x6c, 0x8b, 0x8c, 0xab, 0xae];
+for (const [id, a] of areas.entries()) a.outdoor = a.flags & 0x10 || OUTDOOR_SCENES.includes(id) ? 1 : a.flags & 0x08 ? 2 : 0;
+
+// ---------- tiles.png: the 256 metatiles (FORMATS.md 4), 16 a row, then the 44 outdoor ones of bank 11 (tile 256 + n);
+// cell value v -> 15:$4000 + 64 v, TL BL TR BR ----------
 {
-  const W = 256, H = 256, b = Buffer.alloc(W * H * 3);
-  for (let v = 0; v < 256; v++) {
-    const o = off(15, 0x4000) + 64 * v;
+  const W = 256, H = 304, b = Buffer.alloc(W * H * 3);
+  for (let v = 0; v < 300; v++) {
+    const o = v < 256 ? off(15, 0x4000) + 64 * v : off(11, 0x4000) + 64 * (v - 256);
     [[0, 0], [0, 8], [8, 0], [8, 8]].forEach(([tx, ty], t) => {
       for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) {
         const lo = rom[o + 16 * t + 2 * y], hi = rom[o + 16 * t + 2 * y + 1], c = ((hi >> (7 - x)) & 1) << 1 | ((lo >> (7 - x)) & 1);
