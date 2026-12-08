@@ -20,6 +20,11 @@ const isMissile = v => v >= 0x60 && (v & 0xF0) !== 0xD0;
 function action(e) {   // [short name, sentence] for a kind-2 entry, or null for price tags and those not decoded
   const v = e.value, f = c => 8 * ((c & 15) % 5) + (e.arrive >> 1) + 1;
   if (v >= 0x10 && v < 0x20) return ['switch', `${v & 1 ? 'Sets' : 'Clears'} switch ${(v >> 1) & 7} of the area (bit of $C748).`];
+  if (v === 0x20) return ['monsters vanish', 'Removes every monster in the area.'];
+  if (v === 0x22 || v === 0x23) return ['wall heads fire', 'The stone heads of the area push the block in front of them and each fires a missile (kind $1E), once per area.'];
+  if (v === 0x24) return ['quake', 'The ground shakes (sound $36) and stuns the players and the other actors.'];
+  if (v === 0x2A) return ['marked square', 'Marks this square; actors of behaviour 40 go for it.'];
+  if (v === 0x2E) return ['room revealed', 'Uncovers the room (a house) at this square, as when the player walks in.'];
   if (v === 0x25 || v === 0x26) return ['actor switch', `Changes a state bit of the next actor in the list (bit 0 of its $CExx := ${v & 1}).`];
   if (v === 0x29) return ['re-arm', 'Lets every trigger of the area fire again.'];
   if (v === 0x2B) return ['chance', 'One time in four, also makes the next entry.'];
@@ -73,9 +78,23 @@ const flagNote = c => {
   const by = SETTERS[c.flag] || [];
   return `Only while flag ${c.flag} is ${c.when}${by.length ? ` (set by what ${by.map(esc).join(', ')} say${by.length > 1 ? '' : 's'})` : ''}.`;
 };
+// What an actor does, by its behaviour (record byte 0; rov2_decompiled docs/ENGINE.md 6). Only the clear ones.
+const BEHAVIOURS = {
+  1: 'Flies about at random and bites.', 2: 'Never moves; shoots at anyone in line with it.', 3: 'Wanders, chases (range 9) and bites.',
+  4: 'Dodges missiles and shoots or closes in.', 6: 'Bites, then lunges; chases.', 7: 'Patrols, turning a quarter at walls, and shoots.',
+  8: 'Patrols, turning back at walls, and shoots.', 9: 'Wanders, chases and bites.', 10: 'Chases and spins webs on the floor.',
+  11: 'Chases and shoots from close by.', 13: 'Steals an item or coins.', 14: 'Wanders, chases (range 9) and bites.', 16: 'Dodges missiles and shoots.',
+  17: 'Shoots in line or chases.', 18: 'Hidden until a player comes next to it.', 19: 'Follows the walls, keeping them on its left.',
+  20: 'Follows the walls, keeping them on its right.', 21: 'Shoots in line (range 2) or chases.', 22: 'Teleports to a random square.',
+  23: 'Backs off when hurt.', 24: 'Steps toward its opponent.', 25: 'Flees and hides.', 32: 'Stomps now and then: the ground shakes and stuns everyone.',
+  33: 'Stands still.', 37: 'Walks a set route where the area has one, else stands still.', 42: 'Following the player, fights beside them; otherwise walks a set route.', 43: 'Following the player, fights beside them; otherwise walks a set route.', 44: 'Following the player, fights beside them; otherwise walks a set route.',
+  45: 'Following the player, fights beside them; otherwise walks a set route.', 50: 'Following the player, fights beside them; otherwise walks a set route.'};
 const statText = t => {
   const s = STATS[t];
   if (!s) return '';
+  return `${statLine(s)}${BEHAVIOURS[s.behaviour] ? ` ${BEHAVIOURS[s.behaviour]}` : ''}`;
+};
+const statLine = s => {
   const hp = s.hp === 0x7F || s.hp === 0xFF ? `${s.hp} hit points (a value the code treats specially: probably cannot be killed)` : `${s.hp} hit points (${Math.ceil(s.hp / 8)} hits of the starting sword's 8)`;
   return `${hp}${s.damage ? `; touching it costs ${s.damage}` : s.attack ? `; attack $${hex(s.attack)} (damage not decoded)` : ''}.`;
 };
