@@ -263,7 +263,7 @@ function renderParts(d, parts, w, h, title, extra) {
     if (here) body += actorText(here) + here.map(q => talkHtml(TALK[q.e.value], a.id)).join('') + p(`<span class="muted">Placed when the area loads, here and on the free squares around it (FORMATS.md 8).</span>`);
     if (th) body += thingText(a, th) + th.map(o => o.e.kind === 2 && spotSpeaker(o.e.value) ? talkHtml(TALK[spotSpeaker(o.e.value)], a.id) : '').join('');
     if (lt) body += lateText(a, lt);
-    if (tg) body += p('<b>Walking into this square sets off:</b>') + trigText(a, tg) + p('<span class="muted">Each event fires once, until something re-arms the area (FORMATS.md 3).</span>');
+    if (tg) body += p('<b>Walking into this square sets off:</b>') + trigText(a, tg) + p('<span class="muted">A trigger fires again only after a short timer (about 16 frames) or when something re-arms the area (FORMATS.md 3).</span>');
     body += p(`<span class="muted">${esc(areaName(d, a.id))}. ${sq}${cellNote}</span>`);
     return {title, body, links};
   };
