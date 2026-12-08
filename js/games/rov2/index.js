@@ -164,7 +164,7 @@ const ITEM_TILE = 304 + 0x20;
 // Large monsters are several sprites, every second one (the odd ones are the next animation frame), row by row from
 // the actor's square: [columns, rows], as seen in the emulator (FORMATS.md 8). Record byte 11 marks them ($80, $a0,
 // $c0) but does not give the shape.
-const SHAPES = {20: [3, 2], 43: [3, 2], 23: [1, 2], 24: [2, 2], 30: [2, 1]};
+const SHAPES = {20: [3, 2], 43: [3, 2], 23: [2, 2], 24: [2, 2], 30: [2, 1]};
 function draw(d, parts, w, h) {
   const layers = ['', 'items', 'actors', 'hidden', 'later'].map(layer => { const c = canvas(w * 16, h * 16), x = c.getContext('2d'); x.imageSmoothingEnabled = false; return {c, x, layer}; });
   const [base, items, actors, hidden, later] = layers.map(l => l.x);
