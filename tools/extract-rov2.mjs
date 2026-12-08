@@ -190,7 +190,10 @@ for (let i = 0; i < 26; i++) { CHARS[0x0C + i] = String.fromCharCode(65 + i); CH
 for (let i = 0; i < 10; i++) CHARS[0x02 + i] = String(i);
 const CMDS = {0xFD: ['set flag', 1], 0xFC: ['clear flag', 1], 0xFB: ['if flag', 1], 0xFA: ['then', 0], 0xF9: ['else', 0], 0xF8: ['if test', 0],
   0xF7: ['if has item', 1], 0xF6: ['if coins >=', 2], 0xF5: ['pay coins', 2], 0xF4: ['give item', 1], 0xF3: ['add coins', 2], 0xF2: ['take item', 1],
-  0xF1: ['if at', 2], 0xF0: ['menu', 0], 0xEF: ['menu 2', 0], 0xEE: ['show', 2], 0xED: ['do', 1]};
+  0xF1: ['if at', 2], 0xF0: ['menu', 0], 0xEF: ['menu 2', 0], 0xEE: ['run trigger', 2], 0xED: ['do', 1]};
+// argument bytes of the command at b[i]: '$ED 2' also skips the next byte, '$ED $0A' reads two digits (the new sprite;
+// TalkCmdAction, rov2_decompiled names/notes-c2.md)
+const argc = (b, i) => { const k = CMDS[b[i]] ? CMDS[b[i]][1] : 0; return b[i] === 0xED ? k + (b[i + 1] === 2 ? 1 : b[i + 1] === 0x0A ? 2 : 0) : k; };
 const phrases = [];
 let to = off(5, 0x4616);
 while (rom[to] !== 0xFF) { let e = to; while (rom[e]) e++; phrases.push(rom.subarray(to, e)); to = e + 1; }
@@ -201,7 +204,7 @@ function talkText(b, depth = 0, out = []) {
     if (c === 0) out.push({cmd: 'end'});
     else if (c < 0x46) out.push(CHARS[c] ?? '\uFFFD');
     else if (c < 0xED) { if (depth < 8) talkText(phrases[c - 0x46], depth + 1, out); }
-    else { const [cmd, k] = CMDS[c] || [`cmd ${c.toString(16)}`, 0]; out.push({cmd, args: [...b.subarray(i, i + k)]}); i += k; }
+    else { const cmd = CMDS[c] ? CMDS[c][0] : `cmd ${c.toString(16)}`, k = argc(b, i - 1); out.push({cmd, args: [...b.subarray(i, i + k)]}); i += k; }
   }
   return out;
 }
@@ -214,7 +217,7 @@ while (rom[to] !== 0xFF) {
   const name = talkText(rom.subarray(to, e)).filter(x => typeof x === 'string').join('').replace(/,/g, ' ').replace(/ +/g, ' ').trim(), recs = [];
   while (rom[e] === 0xFE) {
     to = e + 1; const area = rom[to++]; e = to;
-    while (rom[e] !== 0xFE && rom[e] !== 0xFF) e += 1 + (CMDS[rom[e]] ? CMDS[rom[e]][1] : 0);
+    while (rom[e] !== 0xFE && rom[e] !== 0xFF) e += 1 + argc(rom, e);
     recs.push({area, text: merge(talkText(rom.subarray(to, e)))});
   }
   talk[id] = {name, talk: recs};

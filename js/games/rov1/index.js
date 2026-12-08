@@ -12,6 +12,29 @@ const OVERWORLD = [['0-05', 0, 0], ['0-02', 16, 0], ['0-03', 32, 0], ['0-04', 16
 const ORDER = ['Britannia', "Lord British's Castle", 'The Cavern of Hatred', 'The Cavern of Deceit', 'The Cavern of Cowardice',
   'The Cavern of Selfishness', 'The Cavern of Injustice', 'The Cavern of Dishonor', 'The Cavern of Pride', 'The Great Stygian Abyss'];
 
+// Creature templates (FORMATS.md 4; slot bytes 7-13 = template bytes 2-8, rov1_decompiled names/notes-b4.md): byte 3
+// hit points, byte 4 the AI type (bit 7: it sets off trigger squares it walks onto; $FF: none, stands still).
+// Names by eye from the sprites (creature sheet frame, sprite & $3F; $E4 is the people sheet's frame $24, drawn large),
+// after rov1_decompiled names/notes-b7.md.
+const CREATURES = {0x00: 'serpent head', 0x02: 'gargoyle', 0x04: 'ghost', 0x06: 'dragon head', 0x08: 'wisp', 0x0A: 'bat', 0x0C: 'slime',
+  0x0E: 'imp', 0x10: 'serpent body', 0x12: 'serpent tail', 0x14: 'rat', 0x15: 'rat', 0x16: 'spider', 0x18: 'mimic', 0x1A: 'skeleton', 0x20: 'boulder',
+  0x22: 'orc', 0x29: 'cobra', 0x2A: 'squid', 0x2D: 'worm', 0x2F: 'fiend', 0x30: 'bomb', 0x33: 'centipede', 0x34: 'ape', 0x3C: 'dragon body', 0x3E: 'dragon tail'};
+const creatureName = s => s === 0xE4 ? 'vampire' : s & 0x40 ? null : CREATURES[s & 0x3F] ?? CREATURES[s & 0x3E] ?? null;
+// What each AI type does (the handlers of 2:$65BB, rov1_decompiled names/notes-b7.md 2)
+const AI = {0x00: 'Walks at random and bites now and then; crosses water.', 0x01: 'Patrols, turning when boxed in, and shoots in line.',
+  0x02: 'Now and then blinks to a random square; otherwise shoots in line and walks.', 0x03: 'Steals an item or up to 4 coins, then runs away.',
+  0x04: 'Chases and bites now and then.', 0x05: 'Dodges missiles and shoots in line; flees when badly hurt.', 0x06: 'Splits in two when hurt; chases and bites.',
+  0x07: 'Never moves; shoots in line.', 0x08: 'Spins webs; chases and bites.', 0x09: 'Chases; bites, then backs off.',
+  0x0A: 'Looks like a chest until someone comes next to it, then attacks.', 0x0B: 'Patrols and shoots.', 0x0C: 'Patrols and shoots.',
+  0x0D: 'Chases; shoots from close by.', 0x0E: 'Chases; shoots when within 2 squares.', 0x0F: 'Never moves; shoots in line. The head of a creature whose body parts die with it.',
+  0x10: 'A body part: it dies when its head is gone.', 0x11: 'Chases, shooting at random.', 0x12: 'Never moves; shoots in line at any range.', 0x13: 'Chases; shoots from close by.',
+  0x14: 'Rolls only along floor of graphic $40, hurting whoever it hits.', 0x15: 'Stays in water; chases and shoots from close by.', 0x16: 'Stays in water; chases and bites.',
+  0x17: 'Walks at random and shoots.', 0x18: 'Wanders and chases; bites now and then.', 0x19: 'Wanders and chases; bites now and then.', 0x1A: 'Chases; bites now and then.',
+  0x1B: 'Bursts into flame and is gone.', 0x1C: 'Dodges missiles and shoots in line; flees when badly hurt.', 0x1D: 'Stays in water; shoots and chases unless its hit points are 127.'};
+const aiText = t => t === 0xFF || t === 0x7F ? 'Stands still.' : (AI[t & 0x7F] ?? ((t & 0x7F) <= 0x27 ? 'Only moves when something sets it moving.' : `AI type ${hex(t & 0x7F)}.`)) + (t & 0x80 ? ' Sets off trigger squares it walks onto.' : '');
+const creatureText = o => `${o.template[3]} ${o.template[3] === 1 ? "hit point" : "hit points"}. ${aiText(o.template[4])}`;
+const Cap = s => s[0].toUpperCase() + s.slice(1);
+
 let loaded = null, loading = null;
 const load = () => loading ||= (async () => {
   const [d, tiles, sprites, font] = await Promise.all([json(new URL('rov1.json', DATA), 'run tools/extract-rov1.mjs'),
@@ -114,7 +137,7 @@ function talkHtml(d, talk, cell) {
 
 const changeText = (d, a, ch) => ch.do === 'replace'
   ? `every square showing graphic ${hex(ch.from)} turns into graphic ${hex(ch.to)}`
-  : `${ch.kind === 'tile' ? 'a placed tile' : ch.kind === 'person' ? `${d.talk[ch.talk]?.name || 'a person'}` : ch.kind === 'price' ? 'a price' : `a monster (sprite ${hex(ch.sprite)})`} appears ${ch.cell === 0xFF ? 'on a random square' : `at (${ch.cell & 15}, ${ch.cell >> 4})`}`;
+  : `${ch.kind === 'tile' ? 'a placed tile' : ch.kind === 'person' ? `${d.talk[ch.talk]?.name || 'a person'}` : ch.kind === 'price' ? 'a price' : creatureName(ch.sprite) ? `a ${creatureName(ch.sprite)}` : `a monster (sprite ${hex(ch.sprite)})`} appears ${ch.cell === 0xFF ? 'on a random square' : `at (${ch.cell & 15}, ${ch.cell >> 4})`}`;
 
 function renderParts(d, parts, w, h, title, subtitle, extraInfo = '') {
   let warps = '', triggers = '', monsters = '', people = '';
@@ -137,7 +160,10 @@ function renderParts(d, parts, w, h, title, subtitle, extraInfo = '') {
         labels.push({x, y, text: name, size: .7, color: C.name, glyphs: fontLabel(d, name, C.name)});
         features.push({name, x, y, detail: areaName(a)});
         people += ring(x, y, C.person, '', .06);
-      } else if (o.kind === 'creature') monsters += o.count > 1 ? label(x + .85, y + .95, `×${o.count}`, .38, C.monster, 'end') : '';
+      } else if (o.kind === 'creature') {
+        monsters += o.count > 1 ? label(x + .85, y + .95, `×${o.count}`, .38, C.monster, 'end') : '';
+        if (creatureName(o.sprite)) features.push({name: `${Cap(creatureName(o.sprite))}${o.count > 1 ? ` ×${o.count}` : ''}`, x, y, detail: areaName(a)});
+      }
       else if (o.kind === 'price') prices.push({x, y, text: String(o.price), size: .7, color: C.price, first: 'above', glyphs: fontLabel(d, String(o.price), C.price)});
     }
   }
@@ -164,8 +190,8 @@ function renderParts(d, parts, w, h, title, subtitle, extraInfo = '') {
         title = t?.name || 'Someone';
         body += picture(d.sprites, frameOf(o.sprite), `s${o.sprite}`) + talkHtml(d, o.talk, c);
       } else if (o.kind === 'creature') {
-        title = here.some(q => q.kind === 'person') ? title : `Monster${o.count > 1 ? ` ×${o.count}` : ''}`;
-        body += picture(d.sprites, frameOf(o.sprite), `s${o.sprite}`) + p(`${o.count > 1 ? `${o.count} of them spawn` : 'Spawns'} here when the area loads (sprite ${hex(o.sprite)}, list ${o.list} type ${hex(o.type)}).`);
+        title = here.some(q => q.kind === 'person') ? title : `${Cap(creatureName(o.sprite) || 'monster')}${o.count > 1 ? ` ×${o.count}` : ''}`;
+        body += picture(d.sprites, frameOf(o.sprite), `s${o.sprite}`) + p(`${o.count > 1 ? `${o.count} of them spawn` : 'Spawns'} here when the area loads. ${creatureText(o)} <span class="muted">(sprite ${hex(o.sprite)}, list ${o.list} type ${hex(o.type)})</span>`);
       } else if (o.kind === 'tile') {
         title = `Placed tile (graphic ${hex(o.graphic & 0x3F)})`;
         body += picture(d.tiles, tileOf(d, a, o.graphic), `t${a.surface}${o.graphic}`) + p('Put over the map when the area loads: chests, doors, gates, ladders, wells and the like (FORMATS.md 4).');
@@ -183,11 +209,11 @@ function renderParts(d, parts, w, h, title, subtitle, extraInfo = '') {
   };
 
   const counts = k => parts.reduce((s, q) => s + q.a.objects.filter(o => o.kind === k).length, 0);
-  const random = parts.flatMap(q => q.a.objects.filter(o => o.cell === 0xFF).map(o => o.kind === 'person' ? d.talk[o.talk]?.name || 'someone' : o.kind === 'tile' ? 'a placed tile' : `a monster (sprite ${hex(o.sprite)})`));
+  const random = parts.flatMap(q => q.a.objects.filter(o => o.cell === 0xFF).map(o => o.kind === 'person' ? d.talk[o.talk]?.name || 'someone' : o.kind === 'tile' ? 'a placed tile' : creatureName(o.sprite) || `a monster (sprite ${hex(o.sprite)})`));
   const info = `<h3>${esc(title)}</h3>${extraInfo}<p>${counts('person')} people, ${counts('creature')} monster spawns, ${counts('tile')} placed tiles.</p>` +
     (random.length ? p(`Put on a random free square when the area loads: ${esc(random.join(', '))}.`) : '') +
     (parts.length === 1 && !parts[0].a.warps.length ? p('No warps: you leave by walking off any edge, which takes you back to the door you came in by (FORMATS.md 7).') : '') +
-    `<p class="muted">Areas ${parts.map(q => `${q.a.set}/${hex(q.a.area)}`).join(', ')}. Square (x, y) is cell y·16 + x.</p>`;
+    `<p class="muted">Monster names are by eye from their sprites; hit points and what they do come from their templates (FORMATS.md 4). Areas ${parts.map(q => `${q.a.set}/${hex(q.a.area)}`).join(', ')}. Square (x, y) is cell y·16 + x.</p>`;
   const layers = [
     {id: 'tiles', name: 'Placed tiles (chests, doors…)'}, {id: 'people', name: 'People', swatch: swatch(ring(0, 0, C.person, '', .06))},
     {id: 'names', name: 'Names (in the game’s font)', swatch: swatch(label(.5, .8, 'A', .9))}, {id: 'monsters', name: 'Monsters'},

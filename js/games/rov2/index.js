@@ -6,7 +6,8 @@ const DATA = new URL('../../../data/rov2/', import.meta.url);
 const hex = n => n.toString(16).toUpperCase().padStart(2, '0');
 const C = {warp: '#6cc5d9', overworld: '#e0b354', actor: '#e57a7a', hidden: '#b48cff', items: '#f0c419', prices: '#7fd67f', spots: '#f4efe0', events: '#ff9d5c', trigger: '#ff5cc8'};
 // Actor types (entries of kind 1, FORMATS.md 8), named from the game's sprites: rov2_decompiled's actors.csv.
-// '(in a wall)': the actor has no sprite and stands inside a wall (probably a trap or trigger; not decoded).
+// '(in a wall)': the actor showed no sprite in the emulator and stood inside a wall; what it does comes from its
+// behaviour (BEHAVIOURS below).
 const ACTORS = {0: "bat", 1: "seahorse", 2: "snake", 3: "rat", 4: "skeleton", 5: "ant", 6: "(in a wall)", 7: "orc", 8: "gremlin", 9: "squid", 11: "slime", 12: "tiger", 13: "mage", 14: "sea snake", 15: "(in a wall)", 16: "boulder", 17: "(in a wall)", 18: "(in a wall)", 19: "wisp", 20: "dragon head", 21: "(in a wall)", 22: "gazer", 23: "top of a large monster", 24: "top of a large monster", 25: "lich", 26: "pirate", 28: "moving wall", 29: "spider", 30: "frog", 31: "skeleton", 32: "ghost", 33: "troll", 34: "(in a wall)", 35: "blob monster", 37: "pirate", 38: "horned rabbit", 39: "(in a wall)", 41: "(in a wall)", 42: "(in a wall)", 43: "(in a wall)", 44: "pirate", 45: "blade trap", 46: "saw trap", 47: "boat", 48: "boulder", 51: "chest", 52: "box", 57: "locked door", 58: "bat", 59: "reaper", 60: "skeleton", 61: "skeleton", 62: "gazer", 63: "boulder", 64: "tiger", 67: "sea serpent", 68: "(in a wall)", 70: "zombie", 71: "headless", 72: "boat", 73: "seahorse", 74: "troll", 75: "(in a wall)", 77: "(in a wall)", 78: "(in a wall)", 79: "zombie", 80: "humanoid monster", 81: "boulder", 82: "troll", 83: "peasant", 85: "peasant", 86: "blob", 87: "Lord British", 88: "Sherry, the talking rat", 89: "Chuckles, the jester", 90: "mage", 91: "shopkeeper", 93: "child", 94: "shopkeeper", 95: "shopkeeper", 96: "shopkeeper or baker", 97: "shopkeeper or baker", 98: "shopkeeper", 99: "woman", 100: "shopkeeper or baker", 101: "shopkeeper", 102: "woman", 103: "knight", 104: "shopkeeper or baker", 105: "woman", 106: "shopkeeper", 107: "shopkeeper", 108: "shopkeeper", 109: "shopkeeper or baker", 110: "shopkeeper", 111: "girl", 112: "mage", 113: "shopkeeper or baker", 114: "woman", 115: "woman", 116: "shopkeeper", 117: "woman", 118: "knight", 119: "woman", 120: "shopkeeper", 121: "shopkeeper or baker", 122: "wizard", 123: "(in a wall)", 124: "(in a wall)", 125: "shopkeeper"};
 // Entries of kinds 0 and 2 (FORMATS.md 9), named from what the emulator shows on their square: rov2_decompiled's objects.csv.
 const ITEMS = {0: "soup", 1: "potion", 2: "heart", 3: "star", 4: "coin", 5: "gem", 6: "heart key", 7: "key", 8: "key", 9: "leather armour", 10: "chainmail", 12: "door", 13: "shield", 16: "sword", 18: "axe", 19: "crossbow", 20: "bow", 22: "pendant", 23: "staff", 26: "ring", 27: "goblet", 28: "bugle", 29: "hammer", 30: "potion?", 31: "cheese", 33: "boots", 34: "fly swatter?", 130: "chest", 131: "chest", 136: "chest", 158: "chest"};   // names by eye; byte 2 < $80 is drawn as its bank-12 picture
@@ -17,7 +18,7 @@ const SPOTS = {0: "price tag 5", 1: "price tag 10", 2: "price tag 15", 4: "price
 const DIRS = ['up', 'up and right', 'right', 'down and right', 'down', 'down and left', 'left', 'up and left'];
 const MISSILES = {0x80: 'an arrow'};
 const isMissile = v => v >= 0x60 && (v & 0xF0) !== 0xD0;
-function action(e) {   // [short name, sentence] for a kind-2 entry, or null for price tags and those not decoded
+function action(e) {   // [short name, sentence] for a kind-2 entry, or null for price tags, spots and $2F (no handler)
   const v = e.value, f = c => 8 * ((c & 15) % 5) + (e.arrive >> 1) + 1;
   if (v >= 0x10 && v < 0x20) return ['switch', `${v & 1 ? 'Sets' : 'Clears'} switch ${(v >> 1) & 7} of the area (bit of $C748).`];
   if (v === 0x20) return ['monsters vanish', 'Removes every monster in the area.'];
@@ -34,6 +35,8 @@ function action(e) {   // [short name, sentence] for a kind-2 entry, or null for
   if (v >= 0x35 && v <= 0x39) return [`clears flag ${f(v)}`, `Clears flag ${f(v)}.`];
   if (v >= 0x3A && v <= 0x3E) return [`tests flag ${f(v)}`, `Tests flag ${f(v)}; the next entry is made only if the test passes.`];
   if (v >= 0x50 && v < 0x60) return ['sound', `Plays sound $${hex((v - 0x50) << 4 | e.arrive & 1)}.`];
+  // $D0: table byte $FF, so SpawnMissileRing (0:$09B2, read in the code; FORMATS.md 9 says it does nothing)
+  if (v === 0xD0) return ['missile burst', 'A blast (sound $02) sends eight missiles of kind $1A out, one each way.'];
   if (isMissile(v)) return [`${MISSILES[v & 0xF0] ? MISSILES[v & 0xF0].replace(/^an? /, '') : 'missile'} trap`,
     `Shoots ${MISSILES[v & 0xF0] || `a missile (kind $${hex(v & 0xF0)})`} ${DIRS[e.arrive >> 1 & 7]}${v & 15 ? ` along path ${v & 15}` : ''}.`];
   return null;
@@ -44,10 +47,18 @@ const objectsOf = a => a.entries.filter(e => (e.kind === 0 || e.kind === 2) && e
   return name && {e, name, layer: e.kind === 2 ? (name.startsWith('price') ? 'prices' : SPOTS[e.value] ? 'spots' : 'events') : 'items'};
 }).filter(Boolean);
 // Events (FORMATS.md 3): what sets one off, and what it does.
-const GAME_EVENTS = {0xF7: 'when something moves onto a cell $11 or $76–$78', 0xF8: 'when the last monster here is killed', 0xF9: 'when the last item here is picked up'};
+// $F0-$F7 are also timers (UpdateEventTimers, rov2_decompiled ENGINE.md 8): timer n fires event $F0 + n at its own
+// pace while switch n of the area (kind-2 actions $10-$1F) is clear. One phase per frame, eight phases.
+const TIMER = ['8 frames (about 7 times a second)', '16 frames (about 4 times a second)', '32 frames (about twice a second)',
+  '64 frames (about once a second)', '128 frames (about 2 seconds)', '256 frames (about 4 seconds)', '1,024 frames (about 17 seconds)', '3,072 frames (about 51 seconds)'];
+const timerText = n => `every ${TIMER[n]} while switch ${n} is clear`;
+const GAME_EVENTS = {0xF7: `when something moves onto a cell $11 or $76–$78, and ${timerText(7)}`, 0xF8: 'when the last monster here is killed', 0xF9: 'when the last item here is picked up',
+  0xFA: 'about 2 seconds after something bumps into a cell $5B (it plays a sound and animates through cells $D9–$DC first; BumpCell)',
+  0xFB: 'when a pushed block that is an event cell lands on another event cell (TryPushBlock)',
+  0xFC: 'when an actor of behaviour 40 shows sprite $23 (ENGINE.md 6)'};
 const cellsOf = (a, v) => { const out = []; a.bytes.forEach((b, i) => { if (b === v) out.push([i % a.width, Math.floor(i / a.width)]); }); return out; };
 function triggerText(a, t) {
-  if (t >= 0xF0) return GAME_EVENTS[t] || (t <= 0xF6 ? `when a cutscene calls event ${t - 0xF0} (command $09)` : `on game event $${hex(t)} (not decoded)`);
+  if (t >= 0xF0) return GAME_EVENTS[t] || (t <= 0xF6 ? `${timerText(t - 0xF0)}, or when a cutscene calls event ${t - 0xF0} (command $09)` : `on game event $${hex(t)} (none in the data)`);
   const at = cellsOf(a, t);
   const where = at.length ? at.slice(0, 4).map(([x, y]) => `(${x}, ${y})`).join(', ') + (at.length > 4 ? ` and ${at.length - 4} more` : '') : null;
   return where ? `when the player walks into ${at.length > 1 ? 'one of the squares' : 'the square'} ${where}` : `when the player walks into a cell $${hex(t)} (none on the map at first: another event makes them)`;
@@ -61,13 +72,18 @@ function entryText(a, e) {   // what making entry e does
   if (e.kind === 1) { const t = e.value & 0x7F, n = (e.arrive >> 1) + 1; return `${n > 1 ? `${n} × ` : 'A '}${actorName(t) || `actor type ${t}`} appears ${at}`; }
   if (e.kind === 3) return `A way to area ${hex(e.value)} opens at (${e.x}, ${e.y})`;
   const act = action(e);
-  return act ? `At (${e.x}, ${e.y}): ${act[1].replace(/\.$/, '').replace(/^./, c => c.toLowerCase())}` : SPOTS[e.value] ? `A ${SPOTS[e.value]} at (${e.x}, ${e.y}) acts` : `Spot $${hex(e.value)} at (${e.x}, ${e.y}) acts (not decoded)`;
+  return act ? `At (${e.x}, ${e.y}): ${act[1].replace(/\.$/, '').replace(/^./, c => c.toLowerCase())}` : SPOTS[e.value] ? `A ${SPOTS[e.value]} at (${e.x}, ${e.y}) acts` : `Spot $${hex(e.value)} at (${e.x}, ${e.y}) acts (no handler for it in the code)`;
 }
 function opText(a, o) {
   if (o.make !== undefined) return a.entries[o.make] ? entryText(a, a.entries[o.make]) : `entry ${o.make} (none)`;
   if (o.replace) return `every cell $${hex(o.replace[0])} becomes $${hex(o.replace[1])}`;
   if (o.find !== undefined) return `the first cell $${hex(o.find)} is marked (where a following item appears)`;
-  return `list-6 operation ${o.list6} (not decoded)`;
+  // $EF c (RunEventMapOperation): list-6 pair c = (offset, cell): the square that set the event off (or the one a
+  // find marked), moved by (low nibble − 8, high nibble − 8), becomes that cell; the trigger may then fire again at once
+  const l = a.list6 && a.list6[o.list6];
+  if (!l) return `list-6 operation ${o.list6} (the area has no such pair)`;
+  const dx = (l[0] & 15) - 8, dy = (l[0] >> 4) - 8, sq = !dx && !dy ? 'the square that set this off' : `the square ${[dx && `${Math.abs(dx)} ${dx > 0 ? 'right' : 'left'}`, dy && `${Math.abs(dy)} ${dy > 0 ? 'down' : 'up'}`].filter(Boolean).join(' and ')} of the one that set this off`;
+  return `${sq} becomes cell $${hex(l[1])}`;
 }
 const eventText = (a, ev) => `${triggerText(a, ev.trigger)[0].toUpperCase()}${triggerText(a, ev.trigger).slice(1)}: ${ev.ops.map(o => opText(a, o)).join('; ')}.`;
 const madeByText = (a, e) => e.madeBy ? p(`<span class="muted">Not there at first: made ${e.madeBy.map(q => triggerText(a, a.events[q].trigger)).join(', or ')} (FORMATS.md 3).</span>`) : '';
@@ -78,39 +94,60 @@ const flagNote = c => {
   const by = SETTERS[c.flag] || [];
   return `Only while flag ${c.flag} is ${c.when}${by.length ? ` (set by what ${by.map(esc).join(', ')} say${by.length > 1 ? '' : 's'})` : ''}.`;
 };
-// What an actor does, by its behaviour (record byte 0; rov2_decompiled docs/ENGINE.md 6). Only the clear ones.
+// What an actor does, by its behaviour (record byte 0; rov2_decompiled docs/ENGINE.md 6 and the ActorBehaviorNN
+// comments in labels.csv). Ranges there are in half-squares; here in squares. Behaviour 35 is left out: unclear.
+const COMPANION = 'Following the player, fights beside them; otherwise walks a set route.';
 const BEHAVIOURS = {
-  1: 'Flies about at random and bites.', 2: 'Never moves; shoots at anyone in line with it.', 3: 'Wanders, chases (range 9) and bites.',
-  4: 'Dodges missiles and shoots or closes in.', 6: 'Bites, then lunges; chases.', 7: 'Patrols, turning a quarter at walls, and shoots.',
-  8: 'Patrols, turning back at walls, and shoots.', 9: 'Wanders, chases and bites.', 10: 'Chases and spins webs on the floor.',
-  11: 'Chases and shoots from close by.', 13: 'Steals an item or coins.', 14: 'Wanders, chases (range 9) and bites.', 16: 'Dodges missiles and shoots.',
-  17: 'Shoots in line or chases.', 18: 'Hidden until a player comes next to it.', 19: 'Follows the walls, keeping them on its left.',
-  20: 'Follows the walls, keeping them on its right.', 21: 'Shoots in line (range 2) or chases.', 22: 'Teleports to a random square.',
-  23: 'Backs off when hurt.', 24: 'Steps toward its opponent.', 25: 'Flees and hides.', 32: 'Stomps now and then: the ground shakes and stuns everyone.',
-  33: 'Stands still.', 37: 'Walks a set route where the area has one, else stands still.', 42: 'Following the player, fights beside them; otherwise walks a set route.', 43: 'Following the player, fights beside them; otherwise walks a set route.', 44: 'Following the player, fights beside them; otherwise walks a set route.',
-  45: 'Following the player, fights beside them; otherwise walks a set route.', 50: 'Following the player, fights beside them; otherwise walks a set route.'};
+  1: 'Flies about at random and bites.', 2: 'Never moves; shoots at anyone in line with it.', 3: 'Wanders, chases and bites.',
+  4: 'Dodges missiles and shoots or closes in.', 5: 'Wanders; chases anyone close by unless its hit points are 127.', 6: 'Bites, then lunges; chases.',
+  7: 'Patrols, turning a quarter at walls, and shoots.', 8: 'Patrols, turning back at walls, and shoots.', 9: 'Wanders, chases and bites.',
+  10: 'Chases and spins webs on the floor.', 11: 'Chases and shoots from close by.', 12: 'Shoots anyone in line within 2 squares, else closes in.',
+  13: 'Steals an item or coins.', 14: 'Wanders, chases and bites.', 15: 'Chases, and hits for 64 from close by (never seen in play).',
+  16: 'Dodges missiles and shoots.', 17: 'Shoots in line or chases.', 18: 'Hidden until a player comes next to it; then it turns into actor type 36.',
+  19: 'Follows the walls, keeping them on its left, and hits what it touches.', 20: 'Follows the walls, keeping them on its right, and hits what it touches.',
+  21: 'Shoots in line (from close by) or chases.', 22: 'Teleports to a random square.', 23: 'Shoots in line and chases; backs off when hurt.',
+  24: 'Creeps toward its opponent.', 25: 'Flees and hides; now and then shoots.', 26: 'Keeps away from its opponent or closes in; heals up to 150 hit points.',
+  27: 'Lies dormant, then fights in two phases: bites, shoots and calls up helpers.', 28: 'The head of a large monster: shoots at anyone within 5 squares.',
+  29: 'Moves its large body and attacks anyone within 3 squares.', 30: 'Keeps 2 to 4 squares away and shoots when in line or diagonal; backs off when closer.',
+  31: 'Hops toward its opponent and spits sideways when one is in line.', 32: 'Moves its large body and attacks from close by; stomps now and then: the ground shakes and stuns everyone.',
+  33: 'Stands still.', 34: 'Waits, now and then dashing out; when hurt or approached it turns into actor type 37.',
+  36: 'Moves about at random.', 37: 'Walks a set route where the area has one, else stands still.', 38: 'Stays beside the actor it belongs to and vanishes without it.',
+  39: 'Heads one way, turning now and then, and closes in on anyone within 10 squares.', 40: 'Goes to the square a kind-2 action $2A marked, and vanishes there or after a while.',
+  41: 'Shoots at anyone within 8 squares, then rests; else closes in or shoots when in line.', 42: COMPANION, 43: COMPANION, 44: COMPANION, 45: COMPANION, 50: COMPANION,
+  46: 'Waits; once flag 15 is set it turns into actor type 39.', 47: 'Stays near its allies and shoots its opponents (never seen in play).',
+  48: 'Shoots in line, chases, or follows an ally (never seen in play).', 49: 'While unhurt and no player is beside it, shoots now and then; otherwise turns into actor type 56.',
+  51: 'Flickers (an animation; it does nothing else).'};
 const statText = t => {
   const s = STATS[t];
   if (!s) return '';
   return `${statLine(s)}${BEHAVIOURS[s.behaviour] ? ` ${BEHAVIOURS[s.behaviour]}` : ''}`;
 };
 const statLine = s => {
-  const hp = s.hp === 0x7F || s.hp === 0xFF ? `${s.hp} hit points (a value the code treats specially: probably cannot be killed)` : `${s.hp} hit points (${Math.ceil(s.hp / 8)} hits of the starting sword's 8)`;
-  return `${hp}${s.damage ? `; touching it costs ${s.damage}` : s.attack ? `; attack $${hex(s.attack)} (damage not decoded)` : ''}.`;
+  const hp = s.hp === 0x7F || s.hp === 0xFF ? `${s.hp} hit points (a value the code treats specially: probably cannot be killed)` : `${s.hp} hit points (${Math.ceil(s.hp / 8)} ${Math.ceil(s.hp / 8) === 1 ? 'hit' : 'hits'} of the starting sword's 8)`;
+  // record byte 4 < $80: the missile it fires (ActorFireAtTarget); what each missile kind does is open in the decomp
+  return `${hp}${s.damage ? `; touching it costs ${s.damage}` : s.attack ? `; shoots missile kind $${hex(s.attack)} (damage not known)` : ''}.`;
 };
 const actorName = t => TALK[t]?.name || (ACTORS[t] && ACTORS[t] !== '(in a wall)' ? ACTORS[t] : null);
 // Who speaks for a map spot: signs $40-$47 are speakers 1-8, the book $48 speaker 9 (FORMATS.md 10).
 const spotSpeaker = v => v >= 0x40 && v <= 0x48 ? v - 0x3F : null;
+// Talk command $ED n (TalkCmdAction, rov2_decompiled ENGINE.md 18)
+const DO = ([n, ...rest]) => n >= 0x10 ? `sound $${hex(n + 0x70 & 0xFF)}` : ({1: 'restarts the game', 2: '', 3: 'raises thy strength', 4: 'raises thine intelligence', 5: 'raises thy speed',
+  6: '<br>', 7: 'sets its own mark', 8: 'clears its own mark', 9: 'if it bears its mark', 10: `changes its sprite to $${hex(rest.reduce((v, x) => v * 16 + x - 1, 0))}`,
+  11: 'silence', 12: 'refills thy magic', 13: 'if the Black Knight is vanquished'})[n] ?? `action ${n}`;
 // What a speaker says in area id: the records for that area, else those for any area ($01). Commands become short
 // notes in grey; $00 ends a branch, so each branch starts a new line.
 function talkHtml(sp, id) {
   if (!sp) return '';
   const recs = sp.talk.filter(r => r.area === id).length ? sp.talk.filter(r => r.area === id) : sp.talk.filter(r => r.area === 1);
   const item = n => ITEMS[n - 0x20] ? `the ${ITEMS[n - 0x20]}` : `item ${hex(n)}`;
+  const bcd = args => args.reduce((n, x) => n * 16 + x - 1, 0);   // two digits, each + 1 (TalkReadBcd)
+  const ev = t => { const e = (loaded.areas[id]?.events || []).filter(q => q.trigger === t); return e.length ? `: ${e.flatMap(q => q.ops).map(o => opText(loaded.areas[id], o)).join('; ')}` : ''; };
   const note = ({cmd, args}) => {
     const t = cmd === 'if has item' ? `if thou hast ${item(args[0])}` : cmd === 'give item' ? `gives ${item(args[0])}` : cmd === 'take item' ? `takes ${item(args[0])}`
-      : /coins/.test(cmd) ? `${cmd} ${args.map(a => a - 1).join('')}` : cmd === 'then' || cmd === 'else' || cmd === 'do' || cmd === 'show' ? '' : `${cmd}${args.length ? ' ' + args.map(hex).join(' ') : ''}`;
-    return t ? ` <span class="muted">[${esc(t)}]</span> ` : ' ';
+      : /coins/.test(cmd) ? `${cmd} ${args.map(a => a - 1).join('')}` : cmd === 'do' ? DO(args) : cmd === 'run trigger' ? `sets off trigger $${hex(bcd(args))}${ev(bcd(args))}`
+      : cmd === 'if test' ? 'one time in two' : cmd === 'if at' ? `if standing at (${args[0]}, ${args[1]})` : cmd === 'menu' || cmd === 'menu 2' ? 'a choice' : cmd === 'then' || cmd === 'else' ? ''
+      : `${cmd}${args.length ? ' ' + args.map(hex).join(' ') : ''}`;
+    return t === '<br>' ? '<br>' : t ? ` <span class="muted">[${esc(t)}]</span> ` : ' ';
   };
   return recs.map(r => p(r.text.map(x => typeof x === 'string' ? esc(x) : x.cmd === 'end' ? '<br>' : note(x)).join('').replace(/(<br>\s*)+$/, ''))).join('');
 }
@@ -261,7 +298,7 @@ function renderParts(d, parts, w, h, title, extra) {
   const trigText = (a, list) => list.map(ev => p(esc(eventText(a, ev)))).join('');
   const actorText = list => list.map(({e, n, name}) => name ? `${n > 1 ? `${n} × ` : 'A '}${esc(name)} <span class="muted">(actor type ${e.value})</span>` +
       (TALK[e.value] ? '' : ` ${statText(e.value)}`) + (e.onlyIf ? ` <span class="muted">${flagNote(e.onlyIf)}</span>` : '')
-    : `Actor type ${e.value}${n > 1 ? ` ×${n}` : ''}: not seen on screen; it stands in a wall (probably a trap or trigger, not decoded yet). Drawn half see-through with the sprite its record names.`).map(t => p(t)).join('');
+    : `Actor type ${e.value}${n > 1 ? ` ×${n}` : ''}: ${ACTORS[e.value] ? 'no sprite showed in the emulator, and it stood inside a wall' : 'not identified in the emulator, so it has no name'}. ${statText(e.value)} <span class="muted">Drawn half see-through with the sprite its record names.</span>`).map(t => p(t)).join('');
   const cell = (x, y) => {
     const pt = parts.find(q => x >= q.ox && x < q.ox + q.a.width && y >= q.oy && y < q.oy + q.a.height);
     if (!pt) return null;
@@ -303,7 +340,7 @@ function renderParts(d, parts, w, h, title, extra) {
     {id: 'triggers', name: 'Triggers', swatch: swatch(ring(0, 0, C.trigger, '.12 .08', .06))},
     {id: 'later', name: 'Monsters that appear later', swatch: swatch(ring(0, 0, C.actor, '.12 .08', .06)), on: false},
     {id: 'events', name: 'Traps and other event actions', swatch: swatch(ring(0, 0, C.events, '', .06)), on: false},
-    {id: 'hidden', name: 'Hidden actors (in walls)', swatch: swatch(ring(0, 0, C.hidden, '.15 .1', .05)), on: false}, {id: 'grid', name: 'Grid', swatch: gridSwatch, on: false}];
+    {id: 'hidden', name: 'Hidden actors (in walls) and unnamed ones', swatch: swatch(ring(0, 0, C.hidden, '.15 .1', .05)), on: false}, {id: 'grid', name: 'Grid', swatch: gridSwatch, on: false}];
   return {title, subtitle: 'Ultima: Runes of Virtue II', width: w, height: h, native: 16, images: draw(d, parts, w, h), svg, cell, features, info, layers};
 }
 

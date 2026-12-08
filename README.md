@@ -45,9 +45,9 @@ block ES modules over `file://`.)
 | `uwviewer/` | The Underworld levels in 3D (WebGL2), from the same export; open `/uwviewer/` |
 | `u9viewer/` | Ultima IX in 3D, from the U9 editor's export (`u9viewer/data`); open `/u9viewer/` |
 | `js/games/u6/`, `js/games/se/`, `js/games/md/` | Each game's tables for the engine (level names, entrances, readable objects) |
-| `js/games/rov1/index.js` | Ultima: Runes of Virtue (Game Boy): Britannia's four overworld areas joined into one map, and every area of the three area sets, with people, their talk, monsters, warps and triggers |
+| `js/games/rov1/index.js` | Ultima: Runes of Virtue (Game Boy): Britannia's four overworld areas joined into one map, and every area of the three area sets, with people, their talk, monsters (named, with their hit points and what they do), warps and triggers |
 | `data/rov1/` | Extracted from the ROM by `tools/extract-rov1.mjs`: areas, talk and the font as JSON, metatiles, sprites and the font as PNGs |
-| `js/games/rov2/index.js` | Ultima: Runes of Virtue II (Game Boy): Britannia's nine overworld sections joined into one map with its 24 entrances, and all 184 areas, with their warps and where each lands, people and their talk, monsters with their stats and what they do, items, chests, quest-flag conditions, and the triggers with what they set off (monsters that appear later, arrow traps, map changes, wall heads, quakes, rooms uncovered) |
+| `js/games/rov2/index.js` | Ultima: Runes of Virtue II (Game Boy): Britannia's nine overworld sections joined into one map with its 24 entrances, and all 184 areas, with their warps and where each lands, people and their talk, monsters with their stats and what they do, items, chests, quest-flag conditions, and the triggers with what they set off (monsters that appear later, arrow traps, map changes, wall heads, quakes, rooms uncovered), and the timed events |
 | `data/rov2/` | Extracted from the ROM by `tools/extract-rov2.mjs`: areas (with their events) and the talk as JSON, the metatiles, item pictures and sprites as PNGs |
 | `data/u3/`, `data/u4/`, `data/u5/` | Extracted by `tools/extract-u3.mjs`, `tools/extract-u4.mjs` and `tools/extract-u5.mjs` |
 | `js/lib/draw.js` | Drawing helpers shared by game modules (U2 onwards) |
