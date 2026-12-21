@@ -64,4 +64,9 @@ export default makeEngine({
   bookTypes: [0x097, 0x03D, 0x098, 0x10E, 0x03B],   // objcmd.c BookTypes: book, Book of Circles, note, balloon plans, Codex
   signTypes: [0x14C, 0x14D, 0x08F, 0x0FE, 0x0FF],   // SignTypes: sign, gargoyle sign, picture, cross, tombstone
   hidden: [0x14F],   // eggs are never drawn
+  // objcmd.c UseKeyOrLockpick: the doors OBJ_OAKEN_DOOR-OBJ_STEEL_DOOR and OBJ_OPEN_CHEST take OBJ_KEY or OBJ_LOCKPICK;
+  // party: the companions who start with you (their DEX for the lockpick's chance)
+  locks: {doors: [0x129, 0x12C], chest: 0x062, key: 0x040, pick: 0x03F, party: [2, 3, 4],
+    // keys no object holds at the start: Lord British's talk gives key 1 (the gatehouse and the sewers)
+    given: {1: [5, 'Lord British gives you this key once you have proved you are the Avatar']}},
 });
