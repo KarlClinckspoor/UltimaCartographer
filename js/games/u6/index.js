@@ -60,6 +60,9 @@ export default makeEngine({
     if (t === 0x16D) return [{...me, frame: 0}, ...[0, 2, 4, 6].map(k => ({type: 0x16E, frame: k & 2 ? 0 : 1, dx: DX[k], dy: DY[k]}))];
     return [me];
   },
+  // object.c (objtype.c) StackableTypes: the types whose quantity byte is a count (QuanType 2)
+  stackable: [0x05A, 0x03F, 0x04D, 0x037, 0x038, 0x041, 0x042, 0x043, 0x044, 0x045, 0x046, 0x047, 0x048, 0x151, 0x080, 0x081, 0x053, 0x14F, 0x059, 0x05B, 0x05C],
+  objGold: 0x058, objTorch: 0x05A,
   entranceTypes: [0x134, 0x146],   // OBJ_HOLE, OBJ_MINE_SHAFT
   bookTypes: [0x097, 0x03D, 0x098, 0x10E, 0x03B],   // objcmd.c BookTypes: book, Book of Circles, note, balloon plans, Codex
   signTypes: [0x14C, 0x14D, 0x08F, 0x0FE, 0x0FF],   // SignTypes: sign, gargoyle sign, picture, cross, tombstone

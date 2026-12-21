@@ -35,6 +35,8 @@ export default makeEngine({
     hidden: c => c.status & 2, note: c => c.status & 2 ? 'invisible' : '',
     where: 'The first creature appears on the egg and the others near it; objects land up to 3 squares from it.',
   },
+  // object.c (objtype.c) StackableTypes: the types whose quantity byte is a count (QuanType 2)
+  stackable: [0x39, 0x3A, 0x3B, 0x3C, 0x3F, 0x40, 0x7C, 0x6B, 0x6D, 0x83, 0x49, 0x4A, 0x4B, 0x4D, 0x1C1, 0x18, 0x84, 0x9E, 0x7A, 0x4C, 0x144],
   entranceTypes: [0xAF, 0xD2, 0xA3, 0xB2, 0xB4, 0xC5],
   entrance: r => r.type === 0xC5 ? (CHAMBERS[r.qual - 1] ? [...CHAMBERS[r.qual - 1], 0] : null) : ENTRANCES[r.qual - 1] || null,
   bookTypes: [0x94, 0x97, 0xF3], signTypes: [],   // useact1.c UseRead: read from MDTEXT.LZC (quality - 1)

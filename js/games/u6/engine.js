@@ -271,10 +271,17 @@ export function makeEngine(cfg) {
       : `<p class="muted">It hatches ${chance} the game loads its area while you are more than 8 squares away${R.inView?.(r) ? ' (this one even when you are nearer)' : ''}${when ? `, ${when}` : ''}, ` +
         `then not again until you have been more than 20 squares away. ${R.where}</p><ul>${kids}</ul>`);
   }
+  // How many things an object stands for (object.c QuanType, OBJ_GetCount): the stackable types (cfg.stackable) count
+  // their quantity byte, gold (cfg.objGold) the whole amount word (quality << 8 | quantity), every other object is one
+  // (doors, for one, keep something else in that byte). A lit torch's quantity is its burning time (objcmd.c
+  // PrintObjCountOrArticle).
+  const LIT = 0x80;
+  const count = r => r.type === cfg.objGold ? (r.qual << 8 | r.qty) : !cfg.stackable.includes(r.type) || (r.type === cfg.objTorch && r.status & LIT) ? 1 : Math.max(1, r.qty);
   function itemLine(d, r, depth = 0) {
     if (r.type === cfg.objEgg) return eggLine(d, r);
-    let s = icon(d, r) + esc(oname(d, r, r.qty > 1 ? r.qty : 1));   // "Loaves of bread (6)", as the game's plural
-    if (r.qty > 1) s += ` (${r.qty})`;
+    const n = count(r);
+    let s = icon(d, r) + esc(oname(d, r, n));   // "Loaves of bread (6)", as the game's plural
+    if (n > 1) s += ` (${n})`;
     if (r.status & INVISIBLE) s += ' <span class="muted">(invisible)</span>';
     if (cfg.note) s += cfg.note(r);
     if (r.contents && depth < 3) s += `<ul>${r.contents.map(c => `<li>${itemLine(d, c, depth + 1)}</li>`).join('')}</ul>`;
