@@ -1,0 +1,41 @@
+# The Hero's journey
+
+On the Ultima Underworld I and II and Ultima VIII maps, the sidebar's **Hero's journey** section opens the logs of a
+playthrough and draws it over the levels: the squares visited and the path, both fading with age like the Hero's Path of Breath of the Wild, and marks
+where items were gained or lost, creatures killed, hit points lost, people talked to, games saved, and where the
+player died, was teleported or changed level. A slider and a Play button move through it in time, a smiling face
+(the game's own picture of the player) walking the path and the map following it from level to level; the list under them goes to any event, and a square's card says what happened
+there. The files are read in the browser and are not sent anywhere.
+
+## The logs
+
+The Underworld Exhumed ports write one a session, `journeys/YYYYMMDD-HHMMSS.jsonl` in the port's home folder, and
+can make one from an old recording. Their `docs/JOURNEY.md` describes the format. The first line is a header:
+
+    {"journey":1,"game":"uw1","build":"...","fields":["event","level","x","y","z","clock","hp","a","b"]}
+
+and each other line an array, one entry, in the order of `fields`. The page finds the values by those names. `game`
+is the id of the game in `js/games/index.js`. `x` and `y` are the game's tiles, y from the south; `clock` is the
+game's own, in seconds; `a` and `b` depend on the event (an item id and a count, a save slot).
+
+Ultima VIII's port (u8port) writes the same log. Its level is the map's number, its tiles are 128 of the game's units,
+`clock` is the time played, and `stat` is a statistic gained (`a`: 1 strength, 2 intelligence, 3 dexterity; `b`: what
+it is now). The names are u8edit's: `u8edit --data <game folder> --export-names data/u8/names.json`.
+
+Several files open as one journey, in the order of their names. A last line cut short by a crash is dropped.
+
+## Play undone by a restore
+
+Restoring a save undoes what came after it: that happened to the player, not to the hero. It is drawn in red and
+can be hidden. The page looks back for the last save in the slot restored, and takes everything since as undone
+when the clocks agree. If that save isn't in the files opened, it goes by the clock alone: whatever is later than
+the restored game's clock is undone, back to the last new game.
+
+A session can also start from the game as it was last saved, which loses what was played since: a `start` whose clock is
+before the entry ahead of it undoes the same way.
+
+## Another game
+
+A game's map gets the section when its module has a `journey` property (`js/app.js`, the game module contract):
+the size of its maps, where an entry's place is on them, and its names. A map drawn at an angle gives the size of its diamond tiles (`tile`). The event names are those of `KINDS` in
+`js/lib/journey.js`.

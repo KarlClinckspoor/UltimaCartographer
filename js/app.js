@@ -11,6 +11,11 @@
 //   defaultMap
 //   maps(params, mapId) -> [{id, name, group?, title?, href?}]   groups show as collapsible lists; href: a link to
 //                                       another page (a 3D view) instead of a map
+//   journey: {size, names(), place({level, x, y, z}) -> {map, x, y}, levelOf(mapId) -> level | null, levelName(level),
+//             tile?: {w, h}, clock?(seconds) -> text}
+//                                   optional: the game's port logs playthroughs (js/journey.js, docs/journey.md); size:
+//                                   its maps' side in squares; names(): a promise of {items, people}; tile: the log's
+//                                   tiles are diamonds of this size on the map, and place() gives their centres
 //   href                            instead of all the above: the game is a page of its own, opened when chosen
 //   render(mapId, params) -> view, or a Promise of one:
 //   view = {
@@ -44,6 +49,7 @@
 //
 // URL: #<game>/<map>?<params>&view=<x>,<y>,<zoom>
 import {GAMES} from './games/index.js';
+import {heroJourney} from './journey.js';
 
 const L = window.L;
 const $ = s => document.querySelector(s);
@@ -225,6 +231,7 @@ async function show({focus, initialView, keepView} = {}) {
   document.title = `${view.title} · ${game.title} · Ultima Cartographer`;
   drawPanel();
   applyLayers();
+  journey.refresh();
   if (focus) openCell(focus[0], focus[1], true);
   writeHash(false);
 }
@@ -415,7 +422,7 @@ function openCell(x, y, pan, at) {
   if (pan && !map.getBounds().contains(box)) map.panTo(box.getCenter());
   if (!c) return;
   const links = c.links || [];
-  const html = `<h4>${esc(c.title)}</h4>${c.body || ''}<p class="xy">x ${x}, y ${y}${view.coords ? ` · ${esc(view.coords(x, y))}` : ''}</p>` +
+  const html = `<h4>${esc(c.title)}</h4>${c.body || ''}${journey.cell(x, y)}<p class="xy">x ${x}, y ${y}${view.coords ? ` · ${esc(view.coords(x, y))}` : ''}</p>` +
     (links.length ? `<div class="links">${links.map((l, i) => `<button class="btn" data-link="${i}">${esc(l.label)}</button>`).join('')}</div>` : '');
   const popup = L.popup({maxWidth: 340, maxHeight: 440, autoPanPadding: [30, 30], autoPanPaddingTopLeft: [30, 110]}).setLatLng(toLatLng(x + .5, y + .1)).setContent(html).openOn(map);
   for (const b of popup.getElement().querySelectorAll('[data-link]')) b.onclick = () => {
@@ -446,6 +453,8 @@ window.addEventListener('popstate', () => {
   state.game = h.game; state.mapId = h.mapId; state.params = h.params;
   show({initialView: h.view});
 });
+
+const journey = heroJourney({map, state, go, bounds: () => L.latLngBounds(toLatLng(0, view.height), toLatLng(view.width, 0))});
 
 drawGames();
 {

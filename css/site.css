@@ -116,6 +116,27 @@ button.btn:hover, label.btn:hover, #maps button:hover, #maps a.btn:hover { borde
 #info td.num, #info th.num { text-align: right; font-variant-numeric: tabular-nums; }
 #info ul { margin: 6px 0; padding-left: 18px; }
 
+/* the Hero's journey (js/journey.js) */
+/* pixel art, drawn at a whole multiple; slides only while playing, never while the map zooms */
+.hero-marker { image-rendering: pixelated; filter: drop-shadow(0 0 2px #000) drop-shadow(0 0 1px #000); }
+.hero-marker.walking { transition: transform .125s linear; }
+.leaflet-zoom-anim .hero-marker.walking { transition: transform .25s cubic-bezier(0, 0, .25, 1); }
+.jr-row { display: flex; gap: 8px; align-items: center; margin: 6px 0; }
+.jr-row .btn { flex: none; }
+#jr-now { min-height: 2.9em; }
+.jr-note { color: #9c2b1c; }
+#jr-list { list-style: none; margin: 6px 0; padding: 0; max-height: 190px; overflow-y: auto; }
+#jr-list li { padding: 4px 8px; border-radius: 5px; cursor: pointer; display: flex; justify-content: space-between; gap: 8px; }
+#jr-list li:hover, #jr-list li:focus { background: var(--panel-2); outline: none; }
+#jr-list li.current { background: var(--panel-2); box-shadow: inset 3px 0 var(--accent); }
+#jr-list li.undone > span:first-child { color: var(--muted); font-style: italic; }
+#jr-list .where { color: var(--muted); font-size: 13px; white-space: nowrap; }
+.jr-layers { list-style: none; margin: 8px 0; padding: 0; }
+.jr-layers label { display: flex; align-items: center; gap: 8px; padding: 3px 0; cursor: pointer; }
+.jr-layers input { width: auto; margin: 0; accent-color: var(--accent); }
+.jr-layers svg { width: 22px; height: 22px; flex: none; border-radius: 3px; background: #5b4a33; }
+.jr-cell { margin-top: 8px; padding-top: 6px; border-top: 1px solid var(--line); }
+
 main { flex: 1; position: relative; min-width: 0; }
 #map { position: absolute; inset: 0; background: var(--map); }
 #map-title {

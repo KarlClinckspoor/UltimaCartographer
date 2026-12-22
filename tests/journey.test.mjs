@@ -1,0 +1,116 @@
+// The Hero's journey's model (js/lib/journey.js) and names (data/<uw>/names.json, tools/extract-uw-names.mjs).
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {join, dirname} from 'node:path';
+import {fileURLToPath} from 'node:url';
+import {JourneyError, clockText, describe, joinJourney, kindOf, levelView, parseJourney, strength, totals} from '../js/lib/journey.js';
+
+const data = join(dirname(fileURLToPath(import.meta.url)), '..', 'data');
+const HEAD = '{"journey":1,"game":"uw1","build":"x","fields":["event","level","x","y","z","clock","hp","a","b"]}';
+const log = (name, ...entries) => parseJourney([HEAD, ...entries.map(e => JSON.stringify(e))].join('\n') + '\n', name);
+const step = (x, y, clock, level = 1) => ['step', level, x, y, 10, clock, 30, 0, 0];
+
+test('a log is read by its header; a line cut short by a crash is dropped, damage elsewhere is not', () => {
+  const p = parseJourney(`${HEAD}\n["new",1,32,2,12,68400,34,0,0]\n["step",1,32,3,1`, 'a');
+  assert.equal(p.entries.length, 1);
+  assert.deepEqual(p.entries[0], {event: 'new', level: 1, x: 32, y: 2, z: 12, clock: 68400, hp: 34, a: 0, b: 0});
+  assert.throws(() => parseJourney(`${HEAD}\n["new",1,3\n["step",1,32,3,12,68401,34,0,0]`, 'a'), JourneyError);
+  assert.throws(() => parseJourney('hello', 'a'), JourneyError);
+  assert.throws(() => parseJourney(HEAD.replace('"journey":1', '"journey":2'), 'a'), /newer version/);
+});
+
+test('sessions join in the order of their names, and only of one game', () => {
+  const j = joinJourney([log('20261105-1.jsonl', step(2, 2, 20)), log('20261104-1.jsonl', step(1, 1, 10))]);
+  assert.deepEqual(j.entries.map(e => [e.x, e.file, e.i]), [[1, 0, 0], [2, 1, 1]]);
+  assert.throws(() => joinJourney([log('a'), parseJourney(HEAD.replace('uw1', 'uw2'), 'b')]), /different games/);
+});
+
+test('a restore undoes what came after its save, in the slot restored', () => {
+  const j = joinJourney([log('a', ['new', 1, 1, 1, 0, 100, 30, 0, 0], step(2, 1, 101), ['save', 1, 2, 1, 0, 102, 30, 1, 0], step(3, 1, 103),
+    ['save', 1, 3, 1, 0, 104, 30, 2, 0], step(4, 1, 105), ['death', 1, 4, 1, 0, 106, 0, 0, 0], ['restore', 1, 2, 1, 0, 102, 30, 1, 0], step(2, 2, 103))]);
+  assert.deepEqual(j.entries.map(e => e.undone), [false, false, false, true, true, true, true, false, false]);
+});
+
+test('a restore of a save from a session not here undoes what is later than its clock, back to a new game', () => {
+  const j = joinJourney([log('a', step(1, 1, 100), step(2, 1, 200), step(3, 1, 300)), log('b', ['restore', 1, 1, 1, 0, 150, 30, 3, 0])]);
+  assert.deepEqual(j.entries.map(e => e.undone), [false, true, true, false]);
+  const k = joinJourney([log('a', step(1, 1, 500), ['new', 1, 1, 1, 0, 400, 30, 0, 0], step(2, 1, 401), ['restore', 1, 1, 1, 0, 100, 30, 3, 0])]);
+  assert.deepEqual(k.entries.map(e => e.undone), [false, true, true, false]);
+});
+
+test('a level shows its squares, visits, paths broken at teleports, and only what has happened so far', () => {
+  const j = joinJourney([log('a', ['new', 1, 1, 1, 0, 0, 30, 0, 0], step(2, 1, 1), ['get', 1, 2, 1, 0, 2, 30, 130, 1], step(1, 1, 3),
+    ['teleport', 1, 9, 9, 0, 4, 30, 0, 0], step(9, 8, 5), ['level', 2, 5, 5, 0, 6, 30, 0, 0], step(5, 6, 7, 2), ['level', 1, 1, 1, 0, 8, 30, 0, 0])]);
+  const v = levelView(j, 1);
+  assert.equal(v.squares.get('1,1').visits, 3);
+  assert.equal(v.squares.get('2,1').visits, 1);          // picking something up there is not another visit
+  assert.deepEqual(v.squares.get('2,1').events.map(e => e.event), ['get']);
+  assert.deepEqual(v.paths.map(p => p.points), [[[1, 1, 0], [2, 1, 1], [1, 1, 3]], [[9, 9, 4], [9, 8, 5]], [[1, 1, 8]]]);
+  assert.deepEqual(v.jumps, [[1, 1, 9, 9, false, 4]]);
+  assert.deepEqual([...levelView(j, 1, 1).squares.keys()], ['1,1', '2,1']);
+  assert.deepEqual([...levelView(j, 2).squares.keys()], ['5,5', '5,6']);
+});
+
+test('play kept and undone are drawn apart, joined where one turns into the other', () => {
+  const j = joinJourney([log('a', step(1, 1, 1), ['save', 1, 1, 1, 0, 1, 30, 1, 0], step(2, 1, 2), ['restore', 1, 1, 1, 0, 1, 30, 1, 0], step(1, 2, 2))]);
+  const v = levelView(j, 1);
+  assert.deepEqual(v.paths, [{undone: false, points: [[1, 1, 0]]}, {undone: true, points: [[1, 1, 0], [2, 1, 2]]}, {undone: false, points: [[1, 1, 3], [1, 2, 4]]}]);
+  assert.equal(v.squares.get('2,1').undone, true);
+  assert.equal(v.squares.get('1,1').undone, false);
+});
+
+test('older play is fainter, never gone', () => {
+  assert.equal(strength(100, 100), 1);
+  assert.equal(strength(0, 100), .25);
+  assert.equal(strength(0, 0), 1);
+  const s = Array.from({length: 101}, (_, i) => strength(i, 100));
+  assert.ok(s.every((v, i) => !i || v >= s[i - 1]));
+  const j = joinJourney([log('a', step(1, 1, 1), step(2, 1, 2), step(1, 1, 3))]);
+  assert.equal(levelView(j, 1).squares.get('1,1').last, 2);      // coming back makes a square new again
+});
+
+test('totals count places by height, and items by quantity', () => {
+  const j = joinJourney([log('a', step(1, 1, 1), ['step', 1, 1, 1, 4, 2, 30, 0, 0], step(1, 1, 3), ['get', 1, 1, 1, 10, 3, 30, 160, 12], ['hurt', 1, 1, 1, 10, 3, 25, 5, 0], ['kill', 1, 1, 1, 10, 4, 25, 64, 0])]);
+  const t = totals(j);
+  assert.deepEqual([t.places, t.steps, t.got, t.hurt, t.kills, totals(j, 0).places], [2, 3, 12, 5, 1, 1]);
+});
+
+test('entries read in plain words, from the game’s own names', () => {
+  const n = JSON.parse(readFileSync(join(data, 'uw1/names.json'), 'utf8'));
+  const say = (event, a, b) => describe({event, a, b, level: 2}, n);
+  assert.equal(say('get', 145, 3), 'Got 3 torches');
+  assert.equal(say('lose', 130, 1), 'Lost or used a pack');
+  assert.equal(say('talk', 70, 1), 'Talked to Corby (goblin)');
+  assert.equal(say('kill', 64, 0), 'Killed a rotworm');
+  assert.equal(say('kill', 69, 0), 'Killed an acid slug');
+  assert.equal(say('level', 0, 0), 'Arrived on level 2');
+  assert.equal(say('hurt', 1, 0), 'Lost 1 hit point');
+  assert.equal(clockText(68400), 'day 1, 19:00');
+  for (const e of ['start', 'new', 'save', 'restore', 'teleport', 'level', 'death', 'resurrect', 'jail', 'dream', 'wake', 'ending', 'kill', 'talk', 'hurt', 'levelup', 'get', 'lose'])
+    { assert.ok(kindOf[e], e); assert.notEqual(say(e, 1, 1), e); }
+});
+
+for (const g of ['uw1', 'uw2']) test(`${g}: names.json agrees with the editor’s export on every single object`, () => {
+  const n = JSON.parse(readFileSync(join(data, g, 'names.json'), 'utf8')), man = JSON.parse(readFileSync(join(data, g, 'manifest.json'), 'utf8'));
+  let seen = 0;
+  for (const l of man.levels) for (const o of JSON.parse(readFileSync(join(data, g, `levels/${l.id}/objects.json`), 'utf8'))) {
+    if (!o?.name || o.item >= 0x140 || /^(\d|item 0x)/.test(o.name)) continue;   // a quantity; one the game doesn’t name
+    assert.equal(o.name, n.items[o.item]?.[0], `item ${o.item}, level ${l.id}`);
+    seen++;
+  }
+  assert.ok(seen > 1000);
+});
+
+test('a session begun from the last save undoes what was played since; a statistic gained is told', () => {
+  const j = joinJourney([log('a', ['save', 1, 1, 1, 0, 10, 30, 1, 0], step(2, 1, 20), step(3, 1, 30)), log('b', ['start', 1, 1, 1, 0, 10, 30, 0, 0], ['stat', 1, 1, 1, 0, 11, 30, 3, 14])]);
+  assert.deepEqual(j.entries.map(e => e.undone), [false, true, true, false, false]);
+  assert.equal(describe(j.entries[4], null), 'Dexterity rose to 14');
+});
+
+test('Ultima VIII has names for its items and people', () => {
+  const n = JSON.parse(readFileSync(join(data, 'u8', 'names.json'), 'utf8'));
+  assert.equal(n.people[2], 'Devon');
+  assert.equal(describe({event: 'get', a: 143, b: 5}, n), 'Got 5 obsidian coins');
+  assert.equal(describe({event: 'kill', a: 119, b: 200}, n), 'Killed a skeleton');
+});

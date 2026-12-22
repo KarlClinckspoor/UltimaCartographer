@@ -13,7 +13,7 @@ const plural = (n, one, many) => `${n.toLocaleString()} ${n === 1 ? one : many}`
 const KIND = {npc: 'person', glob: 'scenery group'};
 const EGG = {teleport: 'teleporter', usecode: 'hidden trigger', monster: 'hidden spawn point'};
 
-let meta = null, loading = null;
+let meta = null, loading = null, names = null;
 const load = () => loading ||= (async () => {
   const man = await json(new URL('manifest.json', DATA), HINT);
   const [frames, shapes, graph, ...atlas] = await Promise.all([
@@ -287,6 +287,15 @@ export default {
   id: 'u8', title: 'Ultima VIII', version: 'PC version. Maps, objects and people as they are at the start of a new game.',
   params: [{key: 'roof', label: 'Height cutoff', def: 255, min: 0, max: 255, help: 'Hides items at this height or above (except ones the game always draws). Lower it to see inside buildings; 255 shows everything.'}],
   transient: [], defaultMap: 'm3',
+  // playthroughs logged by the game's port (docs/JOURNEY.md there): tiles of 128 units, 32 of the entry's x and y here
+  journey: {
+    tile: {w: 64, h: 32},
+    names: () => names ||= Promise.all([json(new URL('names.json', DATA), 'u8edit --data <game folder> --export-names data/u8/names.json'), load()]).then(([n]) => n),
+    place: e => { const b = meta?.byId.get(e.level)?.bounds; return {map: `m${e.level}`, x: 32 * (e.x - e.y) - (b?.minX || 0), y: 16 * (e.x + e.y + 1) - e.z - (b?.minY || 0)}; },
+    levelOf: mapId => /^m\d+$/.test(mapId) ? +mapId.slice(1) : null,
+    levelName: mapName,
+    clock: c => `${Math.floor(c / 3600)}:${String(Math.floor(c / 60) % 60).padStart(2, '0')}:${String(c % 60).padStart(2, '0')} played`,
+  },
   maps() {
     const list = [{id: 'graph', name: 'How the maps connect'}];
     if (!meta) return list;

@@ -42,6 +42,9 @@ block ES modules over `file://`.)
 | `data/u8/` | Written by u8edit (`--export-web`, see `docs/u8-export.md`); checked by `tools/check-u8-export.mjs` |
 | `js/games/uw/engine.js`, `js/games/uw1/`, `js/games/uw2/` | Ultima Underworld I and II top down: every level from the Underworld editor's export, with teleports and stairs as links |
 | `data/uw1/`, `data/uw2/` | Written by the Underworld editor (`export-web`, see `docs/uw-export.md`); checked by `tools/check-uw-export.mjs` |
+| `js/journey.js`, `js/lib/journey.js` | The Hero's journey: a playthrough's log drawn over the Underworld and Ultima VIII maps, with a timeline (`docs/journey.md`) |
+| `img/hero.png` | The Hero's journey's marker, the game's own picture of the player (`tools/make-hero.mjs`) |
+| `data/uw1/names.json`, `data/uw2/names.json` | Item and people names from the games' strings (`tools/extract-uw-names.mjs`), for the Hero's journey; `data/u8/names.json` is the same for Ultima VIII, by `u8edit --export-names` |
 | `uwviewer/` | The Underworld levels in 3D (WebGL2), from the same export; open `/uwviewer/` |
 | `u9viewer/` | Ultima IX in 3D, from the U9 editor's export (`u9viewer/data`); open `/u9viewer/` |
 | `js/games/u6/`, `js/games/se/`, `js/games/md/` | Each game's tables for the engine (level names, entrances, readable objects) |
@@ -112,6 +115,7 @@ and takes the area names from rov1_decompiled's `areas.csv`; without that checko
     node tests/rov2-data.test.mjs
     node tests/drash-maze.test.mjs  Mt. Drash's generator against mazes dumped from VICE and its C port
     node tests/runes.test.mjs       every runic character has a glyph in its game's font
+    node --test tests/journey.test.mjs  the Hero's journey: reading logs, undone play, levels, names
     node --test tests/              all of them, and the ones below
 
 `tests/exports.test.mjs` runs the three export checkers (U8, Underworld, U9; the U8 one may fail only
