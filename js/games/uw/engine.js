@@ -16,7 +16,7 @@ const flat = c => typeof c === 'string' ? esc(c) : `${esc(c.name)}${c.contents?.
 export function makeUW(cfg) {
   const DATA = new URL(`../../../data/${cfg.id}/`, import.meta.url);
   const HINT = `run UwEditor.Cli export-web --game ${cfg.id} --out data/${cfg.id} (docs/uw-export.md)`;
-  let meta = null, loading = null, teleportIndex = null;
+  let meta = null, loading = null, teleportIndex = null, names = null;
   const levels = new Map();
   const load = () => loading ||= json(new URL('manifest.json', DATA), HINT).then(m => (meta = m));
   const level = id => {
@@ -34,6 +34,14 @@ export function makeUW(cfg) {
   return {
     id: cfg.id, title: cfg.title, version: 'PC/GOG version. Levels, objects and creatures as they are at the start of a new game.',
     params: [], transient: [], defaultMap: 'L1',
+    // playthroughs logged by the game's port: tiles there count y from the south, squares here from the north
+    journey: {
+      size: 64,
+      names: () => names ||= json(new URL('names.json', DATA), `node tools/extract-uw-names.mjs ${cfg.id} <game folder>`),
+      place: e => ({map: `L${e.level}`, x: e.x, y: 63 - e.y}),
+      levelOf: mapId => /^L\d+$/.test(mapId) ? +mapId.slice(1) : null,
+      levelName: nameOf,
+    },
     maps() {
       const list = [{id: '3d', name: 'Open in 3D', href: `uwviewer/#${cfg.id}`, title: 'Fly through the levels in 3D'}];
       if (!meta) return [...list, {id: 'L1', name: 'Level 1'}];
