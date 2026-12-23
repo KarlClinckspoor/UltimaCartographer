@@ -5,6 +5,7 @@ import {readFileSync} from 'node:fs';
 import {join, dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {JourneyError, clockText, describe, joinJourney, kindOf, levelView, parseJourney, strength, totals, u6ClockText} from '../js/lib/journey.js';
+import md from '../js/games/md/index.js';
 
 const data = join(dirname(fileURLToPath(import.meta.url)), '..', 'data');
 const HEAD = '{"journey":1,"game":"uw1","build":"x","fields":["event","level","x","y","z","clock","hp","a","b"]}';
@@ -148,4 +149,24 @@ test('Ultima VI: no line where the lead passes to a member further off, or over 
 test('Ultima VI’s own events are marked and told', () => {
   for (const e of ['moongate', 'redgate', 'orb']) { assert.equal(kindOf[e], 'travel'); assert.notEqual(describe({event: e}, null), e); }
   assert.equal(describe({event: 'level', level: 0}, null, () => 'Britannia'), 'Arrived in Britannia');
+});
+
+const mdlog = (...e) => parseJourney([U6.replace('u6', 'md'), ...e.map((v, i) => JSON.stringify([i, ...v, 343, 3, i]))].join('\n'), 'a');
+
+test('Martian Dreams’ log has Ultima VI’s fields; a dream breaks the path and is told in the game’s words', async () => {
+  const {journey} = md, names = await journey.names();
+  const j = joinJourney([mdlog(['start', 417, 628, 0, '1895-01-06 08:00'], ['turn', 418, 628, 0, '1895-01-06 08:01'], ['dream', 100, 59, 2, '1895-01-06 08:04'],
+    ['turn', 101, 59, 2, '1895-01-06 08:05'], ['wake', 417, 628, 0, '1895-01-07 08:00'], ['level', 67, 81, 1, '1895-01-07 08:10'], ['level', 128, 141, 0, '1895-01-07 08:20'])]);
+  assert.equal(j.game, 'md');
+  assert.deepEqual(j.entries.map(e => describe(e, names, journey.levelName)), ['Began here', 'Walked here', 'Fell asleep and dreamed', 'Walked here',
+    'Woke from the dream', 'Arrived on Level 1', 'Arrived on Mars']);
+  assert.deepEqual(levelView(j, 0).paths.map(p => p.points.length), [2, 1, 1]);
+  assert.deepEqual(journey.place(j.entries[2]), {map: 'L2', x: 100, y: 59});
+  assert.equal(journey.levelOf('L5'), 5);
+  assert.equal(journey.clock(j.entries[4].clock), '1-7-1895, 08:00');
+});
+
+test('Martian Dreams: a date lost by a dream still reads', () => {
+  const j = joinJourney([mdlog(['wake', 417, 628, 0, '0000-00-00 08:06'])]);
+  assert.equal(md.journey.clock(j.entries[0].clock), 'no date, 08:06');
 });
