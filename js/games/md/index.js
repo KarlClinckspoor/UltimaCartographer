@@ -1,6 +1,7 @@
 // Martian Dreams (Worlds of Ultima): Mars and the levels beneath it, drawn by the shared Ultima VI
 // engine module. Tables from u6md-decompiled SRC (map.c GoThroughEntrance, useact1.c, egg.c).
 import {makeEngine} from '../u6/engine.js';
+import {u6ClockText} from '../../lib/journey.js';
 
 // map.c Entrances: x, y, z for an entrance of quality q (q - 1); ChamberDests for the alien device chamber (0xc5).
 const ENTRANCES = [[0x043, 0x051, 1], [0x080, 0x08D, 0], [0x076, 0x0F2, 3], [0x07A, 0x00C, 3], [0x09A, 0x040, 4], [0x2B2, 0x1CC, 0], [0x073, 0x040, 4], [0x29D, 0x1CE, 0],
@@ -18,11 +19,28 @@ export const plaque = z => z === 0 ? (x, y) => {
   return `${la}, ${lo} (as on the plaques)`;
 } : null;
 
+const LEVELS = ['Mars', 'Level 1', 'Level 2', 'Level 3', 'Level 4', 'Level 5'];
+const DREAMS = [2, 3];    // gfx.c, sound.c: the levels only a dreamer is on
+
 export default makeEngine({
   coords: plaque,
   id: 'md', title: 'Martian Dreams', version: 'PC/GOG version. Maps, objects and people as they are at the start of a new game.',
   startHour: 12, ampQuote: true,
-  levels: ['Mars', 'Level 1', 'Level 2', 'Level 3', 'Level 4', 'Level 5'],
+  levels: LEVELS,
+  // playthroughs logged by the game's port (docs/port/PORT.md there), on the same squares as the maps here
+  journey: {
+    size: 1024,
+    // the log names no items or people; its teleports are also the doors of the dreams
+    names: async () => ({items: {}, people: {}, events: {
+      dream: 'Fell asleep and dreamed', wake: 'Woke from the dream', death: 'Was overcome', resurrect: 'Came round, a week later',
+    }}),
+    place: e => ({map: `L${e.level}`, x: e.x, y: e.y}),
+    levelOf: mapId => /^L[0-5]$/.test(mapId) ? +mapId[1] : null,
+    levelName: z => DREAMS.includes(z) ? `Level ${z}, a dream` : LEVELS[z],
+    // waking from the cliff dream can set the original's date to 0/0/0 (the port's fix dream-date)
+    clock: c => c < 0 ? `no date, ${u6ClockText(c % 86400 + 86400).split(', ')[1]}` : u6ClockText(c),
+    kinds: ['deaths', 'travel', 'saves'],
+  },
   redGates: [],
   objLadder: -1, objRedGate: -1, objEgg: 0x1D2,
   // egg.c EGG_hatches: quality / 10 is 1 for day eggs (06:00-17:59), 2 for night eggs, 0 any time; quality 100 and

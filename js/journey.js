@@ -44,7 +44,7 @@ export function heroJourney(ctx) {
     try {
       const joined = joinJourney(await Promise.all([...files].map(async x => parseJourney(await x.text(), x.name))));
       if (!joined.entries.length) throw new JourneyError('This journey is empty: no game was started in that session.');
-      if (joined.game !== game().id) throw new JourneyError(`This log is from ${{uw1: 'Ultima Underworld', uw2: 'Ultima Underworld II', u6: 'Ultima VI', se: 'The Savage Empire', u8: 'Ultima VIII'}[joined.game] || 'another game'}. Choose that game first.`);
+      if (joined.game !== game().id) throw new JourneyError(`This log is from ${{uw1: 'Ultima Underworld', uw2: 'Ultima Underworld II', u6: 'Ultima VI', se: 'The Savage Empire', md: 'Martian Dreams', u8: 'Ultima VIII'}[joined.game] || 'another game'}. Choose that game first.`);
       names = await game().journey.names();
       j = joined; at = j.entries.length - 1; note = '';
     } catch (e) {

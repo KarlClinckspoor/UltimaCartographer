@@ -1,6 +1,6 @@
 # The Hero's journey
 
-On the Ultima Underworld I and II, Ultima VI, Savage Empire and Ultima VIII maps, the sidebar's **Hero's journey** section opens the logs of a
+On the Ultima Underworld I and II, Ultima VI, Savage Empire, Martian Dreams and Ultima VIII maps, the sidebar's **Hero's journey** section opens the logs of a
 playthrough and draws it over the levels: the squares visited and the path, both fading with age like the Hero's Path of Breath of the Wild, and marks
 where items were gained or lost, creatures killed, hit points lost, people talked to, games saved, and where the
 player died, was teleported or changed level. A slider and a Play button move through it in time, a smiling face
@@ -38,6 +38,11 @@ so `parseJourney` tells such logs by their `time` field. `z` is 0 in the Valley 
 game begins on `0000-01-01`, so its clock reads as days. It has no moongates or orb; it has `new`, for a new game. In this
 game the Avatar falls unconscious and wakes in Intanya's hut: its module gives `death` and `resurrect` words of their own.
 
+Martian Dreams' port (u6md-decompiled, `docs/port/PORT.md` there) writes the same fields, with `"game":"md"`: level 0 is
+Mars, 1, 4 and 5 are underground, 2 and 3 are dreams. It has no gates; its own events are `dream` (the dreamer's first
+place in a dream) and `wake` (the party's place again). A dream's doors are `teleport`s. The map's module puts these in
+the game's words (`names().events`). Waking from one dream can leave the original's date at 0/0/0, shown as "no date".
+
 Several files open as one journey, in the order of their names. A last line cut short by a crash is dropped.
 
 ## Play undone by a restore
@@ -55,6 +60,7 @@ opened after the logs of a later one undoes those too: open them apart.
 
 A game's map gets the section when its module has a `journey` property (`js/app.js`, the game module contract):
 the size of its maps, where an entry's place is on them, and its names. A map drawn at an angle gives the size of its diamond tiles (`tile`). A log
-without some kinds of event names those it has (`kinds`), one whose events mean something else gives them its own
-`words`, and one whose port keeps its logs elsewhere than in `journeys` says where (`where`). The event names are those of `KINDS` in
+without some kinds of event names those it has (`kinds`), and one whose port keeps its logs elsewhere than in `journeys`
+says where (`where`). A game can word an event its own way, in the module's `words` or in `events` beside the names'
+`items` and `people`. The event names are those of `KINDS` in
 `js/lib/journey.js`.

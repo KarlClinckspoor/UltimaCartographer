@@ -6,8 +6,8 @@
 //   i        its place in the whole journey
 //   file     the index of the file it came from
 //   undone   true when a later restore went back to before it: it happened to the player, not to the hero
-// Ultima VI's port, and Savage Empire's, write other fields (fromU6 below); their entries come here with the same names
-// as the rest, and:
+// The ports of Ultima VI and its engine's games write other fields (fromU6 below); their entries come here with the same
+// names as the rest, and:
 //   party    how many are in it
 //   apart    true when it doesn't follow on from the entry before, though its event doesn't say so
 
@@ -149,7 +149,8 @@ export const clockText = c => {
   return `day ${Math.floor(c / 86400) + 1}, ${two(Math.floor(c / 3600) % 24)}:${two(Math.floor(c / 60) % 60)}`;
 };
 
-// An entry in plain words. names: data/<game>/names.json; levelName(id)
+// An entry in plain words. names: data/<game>/names.json, or a game's own words for some events ({events: {dream: '…'}});
+// levelName(id)
 export function describe(e, names, levelName = id => `level ${id}`) {
   const an = s => s.replace(/^a (?=[aeiou])/i, 'an ');      // the games' own strings say "a acid slug"
   const bare = s => s.replace(/^(an?|the|some) /i, '');
@@ -163,6 +164,7 @@ export function describe(e, names, levelName = id => `level ${id}`) {
     return !name ? kind : !names.items[e.a] || name.toLowerCase().includes(bare(kind).toLowerCase()) ? name : `${name} (${bare(kind)})`;
   };
   const slot = e.a === undefined ? '' : ` in slot ${e.a}`;    // Ultima VI has one saved game
+  if (names?.events?.[e.event]) return names.events[e.event];
   switch (e.event) {
     case 'start': return 'Began here';
     case 'step': return 'Walked here';
@@ -170,7 +172,7 @@ export function describe(e, names, levelName = id => `level ${id}`) {
     case 'save': return `Saved the game${slot}`;
     case 'restore': return `Restored the game${slot}`;
     case 'teleport': return 'Was teleported here';
-    case 'level': return `Arrived ${/^level/i.test(levelName(e.level)) ? 'on' : 'in'} ${levelName(e.level)}`;
+    case 'level': return `Arrived ${/^(level|mars)/i.test(levelName(e.level)) ? 'on' : 'in'} ${levelName(e.level)}`;
     case 'moongate': return 'Entered a moongate';
     case 'redgate': return 'Entered a red moongate';
     case 'orb': return 'Made a red moongate with the Orb of the Moons';
