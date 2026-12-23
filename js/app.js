@@ -15,11 +15,12 @@
 //   maps(params, mapId) -> [{id, name, group?, title?, href?}]   groups show as collapsible lists; href: a link to
 //                                       another page (a 3D view) instead of a map
 //   journey: {size, names(), place({level, x, y, z}) -> {map, x, y}, levelOf(mapId) -> level | null, levelName(level),
-//             tile?: {w, h}, clock?(seconds) -> text, kinds?: [id]}
+//             tile?: {w, h}, clock?(seconds) -> text, kinds?: [id], words?: {event: text}, where?: html}
 //                                   optional: the game's port logs playthroughs (js/journey.js, docs/journey.md); size:
 //                                   its maps' side in squares; names(): a promise of {items, people}; tile: the log's
 //                                   tiles are diamonds of this size on the map, and place() gives their centres; kinds:
-//                                   those of KINDS (js/lib/journey.js) its log has, when not all
+//                                   those of KINDS (js/lib/journey.js) its log has, when not all; words: how it tells an
+//                                   event, where describe() there would be wrong; where: where its port keeps the logs
 //   href                            instead of all the above: the game is a page of its own, opened when chosen
 //   render(mapId, params) -> view, or a Promise of one:
 //   view = {

@@ -6,7 +6,8 @@
 //   i        its place in the whole journey
 //   file     the index of the file it came from
 //   undone   true when a later restore went back to before it: it happened to the player, not to the hero
-// Ultima VI's port writes other fields (fromU6 below); its entries come here with the same names as the rest, and:
+// Ultima VI's port, and Savage Empire's, write other fields (fromU6 below); their entries come here with the same names
+// as the rest, and:
 //   party    how many are in it
 //   apart    true when it doesn't follow on from the entry before, though its event doesn't say so
 
@@ -49,7 +50,7 @@ export function parseJourney(text, name = 'the file') {
     head.fields.forEach((f, k) => { e[f] = v[k]; });
     entries.push(e);
   }
-  return {name, game: head.game, build: head.build, entries: head.game === 'u6' ? fromU6(entries) : entries};
+  return {name, game: head.game, build: head.build, entries: head.fields.includes('time') ? fromU6(entries) : entries};
 }
 
 // Several sessions as one journey, in the order of their names (the ports name them by date and time)

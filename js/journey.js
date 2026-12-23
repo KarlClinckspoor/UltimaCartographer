@@ -37,14 +37,14 @@ export function heroJourney(ctx) {
   // the kinds of event the game's log has
   const kinds = () => KINDS.filter(k => game().journey.kinds?.includes(k.id) ?? true);
   const centre = e => { const p = place(e), h = tile() ? 0 : .5; return [p.x + h, p.y + h]; };
-  const say = e => describe(e, names, levelName);
+  const say = e => game().journey.words?.[e.event] ?? describe(e, names, levelName);
 
   async function open(files) {
     stop();
     try {
       const joined = joinJourney(await Promise.all([...files].map(async x => parseJourney(await x.text(), x.name))));
       if (!joined.entries.length) throw new JourneyError('This journey is empty: no game was started in that session.');
-      if (joined.game !== game().id) throw new JourneyError(`This log is from ${{uw1: 'Ultima Underworld', uw2: 'Ultima Underworld II', u6: 'Ultima VI', u8: 'Ultima VIII'}[joined.game] || 'another game'}. Choose that game first.`);
+      if (joined.game !== game().id) throw new JourneyError(`This log is from ${{uw1: 'Ultima Underworld', uw2: 'Ultima Underworld II', u6: 'Ultima VI', se: 'The Savage Empire', u8: 'Ultima VIII'}[joined.game] || 'another game'}. Choose that game first.`);
       names = await game().journey.names();
       j = joined; at = j.entries.length - 1; note = '';
     } catch (e) {
@@ -166,7 +166,7 @@ export function heroJourney(ctx) {
     if (el.hidden) return;
     const openBtn = `<label class="btn file-btn">${j ? 'Open others…' : 'Open journey logs…'}<input type="file" id="jr-file" accept=".jsonl" multiple hidden></label>`;
     if (!active()) {
-      el.innerHTML = `<h2 class="sec">Hero’s journey</h2><p class="muted">See a playthrough on the map: every square visited, ${kinds().length < KINDS.length ? 'deaths, teleports and saves' : 'items, fights, deaths and teleports'}. The game port saves one log a session in its <b>journeys</b> folder; choose one or several.</p>
+      el.innerHTML = `<h2 class="sec">Hero’s journey</h2><p class="muted">See a playthrough on the map: every square visited, ${kinds().length < KINDS.length ? 'deaths, teleports and saves' : 'items, fights, deaths and teleports'}. The game port saves one log a session${game().journey.where || ' in its <b>journeys</b> folder'}; choose one or several.</p>
         <div class="row">${openBtn}</div>${note ? `<p class="jr-note" role="alert">${esc(note)}</p>` : ''}`;
     } else {
       const toggle = (id, name, mark) => `<li><label><input type="checkbox" data-jr="${id}" ${off.has(id) ? '' : 'checked'}>${mark}<span>${esc(name)}</span></label></li>`;

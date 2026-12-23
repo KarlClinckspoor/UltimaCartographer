@@ -9,10 +9,25 @@ const TE3 = [[0x389, 0x2ED], [0x335, 0x15D], [0x3DA, 0x19D], [0x08C, 0x24E], [0x
 const TA3 = [[0x02D, 0x082], [0x019, 0x083], [0x051, 0x093], [0x0D1, 0x05B], [0x095, 0x0EC], [0x04A, 0x0C3], [0x0F4, 0x0AC], [0x0E4, 0x0B4], [0x0D4, 0x0BC], [0x08D, 0x03C], [0x0AD, 0x03C], [0x09D, 0x044], [0x0BD, 0x044], [0x00D, 0x0F4], [0x0B5, 0x0E4], [0x0C5, 0x0F4], [0x0CD, 0x0F4], [0x0ED, 0x0F4], [0x014, 0x0DA], [0x0B1, 0x083]];
 const at = (t, i, z) => t[i] ? [t[i][0], t[i][1], z] : null;
 
+const LEVELS = ['Valley of Eodon', 'Level 1', 'Level 2', 'Level 3', 'Level 4', 'Level 5'];
+
 export default makeEngine({
   id: 'se', title: 'The Savage Empire', version: 'PC/GOG version. Maps, objects and people as they are at the start of a new game.',
   startHour: 12,
-  levels: ['Valley of Eodon', 'Level 1', 'Level 2', 'Level 3', 'Level 4', 'Level 5'],
+  levels: LEVELS,
+  // playthroughs logged by the game's port (docs/port/PORT.md there), on the same squares as the maps here. A new game
+  // starts on 1/1/0, so the default clock's days are the game's
+  journey: {
+    size: 1024,
+    names: async () => null,   // the log names no items or people
+    place: e => ({map: `L${e.level}`, x: e.x, y: e.y}),
+    levelOf: mapId => /^L[0-5]$/.test(mapId) ? +mapId[1] : null,
+    levelName: z => z ? LEVELS[z] : 'the Valley of Eodon',
+    kinds: ['deaths', 'travel', 'saves'],
+    // music.c PartyUnconscious: the Avatar doesn't die here
+    words: {death: 'Overcome by wounds', resurrect: 'Woke in Intanya’s hut, a week later'},
+    where: ' as <b>journey.jsonl</b> in a dated folder of its <b>recordings</b> folder',
+  },
   redGates: [],
   objLadder: -1, objRedGate: -1, objEgg: 0xE6,
   // egg.c EGG_hatches: no hours. How many of each embryo depends on its type: 0x7F and 0xCB make 10-20 piles; 0x143
