@@ -67,6 +67,10 @@ block ES modules over `file://`.)
 `#<game>/<map>?<params>&view=<x>,<y>,<zoom>`, in game coordinates. For example
 `#u0/level-3?lucky=42&play=5` is dungeon level 3 for lucky number 42 at level of play 5.
 
+Going from one map to another of the same game keeps the squares the size they are on screen, centred on where the
+way leads, or on the same place where the maps lie over each other. A game's first map is shown whole. A map that would
+be a speck at that size is drawn at least 120 pixels across.
+
 ## Game data
 
 Games drawn from their own files have an extractor that writes `data/<game>/`. Run it again

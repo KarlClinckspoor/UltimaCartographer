@@ -26,6 +26,8 @@ export default makeEngine({
   id: 'u6', title: 'Ultima VI', version: 'PC/GOG version. Maps, objects and people as they are at the start of a new game.',
   startHour: 12, moonstones: true, runes: true,
   levels: LEVELS,
+  // the levels beneath are a quarter of the surface's size: ladders and holes divide by 4 (map.c PartyChangeLevel)
+  across: (from, to, x, y) => from === 'L0' ? [x / 4, y / 4] : to === 'L0' ? [x * 4, y * 4] : null,
   // playthroughs logged by the game's port (docs/port/PORT.md there), on the same squares as the maps here
   journey: {
     size: 1024,

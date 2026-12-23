@@ -4,7 +4,7 @@ On the Ultima Underworld I and II, Ultima VI and Ultima VIII maps, the sidebar's
 playthrough and draws it over the levels: the squares visited and the path, both fading with age like the Hero's Path of Breath of the Wild, and marks
 where items were gained or lost, creatures killed, hit points lost, people talked to, games saved, and where the
 player died, was teleported or changed level. A slider and a Play button move through it in time, a smiling face
-(the game's own picture of the player) walking the path and the map following it from level to level; the list under them goes to any event, and a square's card says what happened
+(the game's own picture of the player) walking the path and the map following it from level to level at the size you zoomed to; the list under them goes to any event, and a square's card says what happened
 there. The files are read in the browser and are not sent anywhere.
 
 ## The logs

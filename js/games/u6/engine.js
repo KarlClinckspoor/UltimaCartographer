@@ -648,7 +648,7 @@ export function makeEngine(cfg) {
     params: [{key: 'hour', slider: true, label: 'Hour of the day', def: cfg.startHour, min: 0, max: 23, help: 'People keep daily schedules. 0 is midnight.'},
       ...(cfg.runes ? [RUNES_PARAM] : [])],
     transient: [], defaultMap: 'L0',
-    ...(cfg.journey && {journey: cfg.journey}),
+    ...(cfg.journey && {journey: cfg.journey}), ...(cfg.across && {across: cfg.across}),
     maps() { return cfg.levels.map((name, z) => ({id: `L${z}`, name})); },
     render,
     _meta: () => meta,

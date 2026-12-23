@@ -18,7 +18,7 @@ const MARK = {
   saves: c => `<path d="M0 -.28L.28 0L0 .28L-.28 0z" fill="${c}" stroke="#111" stroke-width=".05"/>`,
 };
 
-// ctx: {map (Leaflet), bounds() of the current map, state, go}
+// ctx: {map (Leaflet), bounds() of the current map, ready() (false while the map asked for is still loading), state, go}
 export function heroJourney(ctx) {
   let j = null, names = null, at = 0, playing = null, overlay = null, note = '', drawn = null, frame = 0, built = null, hero = null, drawnMap = null;   // built: the journey the panel shows
   const off = new Set();        // kinds switched off, and 'squares', 'path', 'undone'
@@ -100,6 +100,7 @@ export function heroJourney(ctx) {
   }
 
   function draw() {
+    if (!ctx.ready()) return;   // refresh() draws it
     const on = active() && game().journey.levelOf(ctx.state.mapId) !== null;
     const key = on ? `${ctx.state.mapId}|${at}|${swell()}|${[...off].sort()}` : null;
     if (key === drawn && (!on || overlay)) return;
@@ -121,9 +122,16 @@ export function heroJourney(ctx) {
   // The current entry's square brought into view, its level opened if need be
   function follow(center) {
     const e = j.entries[at], p = place(e);
-    if (p.map !== ctx.state.mapId) { ctx.go({mapId: p.map, push: !playing}); return; }   // show() draws the overlay
-    draw(); timeline();
-    const c = centre(e), ll = window.L.latLng(-c[1], c[0]);
+    const c = centre(e);
+    if (p.map !== ctx.state.mapId) {   // show() draws the overlay; the hero may have walked on by then
+      const now = () => { const n = j?.entries[at]; return n && place(n).map === p.map ? centre(n) : c; };
+      ctx.go({mapId: p.map, center: now, push: !playing});
+      return;
+    }
+    timeline();
+    if (!ctx.ready()) return;
+    draw();
+    const ll = window.L.latLng(-c[1], c[0]);
     if (center ? !ctx.map.getBounds().contains(ll) : !ctx.map.getBounds().pad(-.15).contains(ll)) ctx.map.panTo(ll);
   }
 
@@ -210,7 +218,6 @@ export function heroJourney(ctx) {
     list();
   }
 
-  // not while another map is still loading: refresh() draws that one
   ctx.map.on('zoomend', () => { if (overlay && drawnMap === ctx.state.mapId) draw(); });
 
   return {
