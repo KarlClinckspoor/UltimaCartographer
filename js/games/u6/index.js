@@ -1,6 +1,7 @@
 // Ultima VI: Britannia, the four dungeon levels beneath it and the Gargoyle lands, drawn by the shared
 // U6-engine module. Tables below are from u6-decompiled SRC (obj.h object numbers, npctrack.c).
 import {makeEngine} from './engine.js';
+import {u6ClockText} from '../../lib/journey.js';
 
 // npctrack.c RedGateX/Y/Z: where a red gate of quality q sends you (q - 1).
 const RX = [0x383, 0x3A7, 0x1B3, 0x1F7, 0x093, 0x397, 0x044, 0x133, 0x0BC, 0x09F, 0x2E3, 0, 0, 0, 0x0E3, 0x017, 0x080, 0x06C, 0x39B, 0x127, 0x04B, 0x147, 0x183, 0x33F, 0x29B];
@@ -18,11 +19,23 @@ export const sextant = z => z === 0 || z === 5 ? (x, y) => {
   return `${Math.abs(lat)}°${lat > 0 ? 'S' : 'N'}, ${Math.abs(lon)}°${lon > 0 ? 'E' : 'W'}`;
 } : null;
 
+const LEVELS = ['Britannia', 'Underground, level 1', 'Underground, level 2', 'Underground, level 3', 'Underground, level 4', 'Gargoyle lands'];
+
 export default makeEngine({
   coords: sextant,
   id: 'u6', title: 'Ultima VI', version: 'PC/GOG version. Maps, objects and people as they are at the start of a new game.',
   startHour: 12, moonstones: true, runes: true,
-  levels: ['Britannia', 'Underground, level 1', 'Underground, level 2', 'Underground, level 3', 'Underground, level 4', 'Gargoyle lands'],
+  levels: LEVELS,
+  // playthroughs logged by the game's port (docs/port/PORT.md there), on the same squares as the maps here
+  journey: {
+    size: 1024,
+    names: async () => null,   // the log names no items or people
+    place: e => ({map: `L${e.level}`, x: e.x, y: e.y}),
+    levelOf: mapId => /^L[0-5]$/.test(mapId) ? +mapId[1] : null,
+    levelName: z => z ? z < 5 ? `Level ${z} underground` : 'the Gargoyle lands' : LEVELS[0],
+    clock: u6ClockText,
+    kinds: ['deaths', 'travel', 'saves'],
+  },
   redGates: RX.map((x, i) => x || RY[i] ? [x, RY[i], RZ[i]] : null),
   dungeonNames: DUNGEONS,
   dungeonName: q => q < 8 ? `Dungeon ${DUNGEONS[q - 1]}` : q === 8 ? 'The Great Stygian Abyss' : q <= 11 ? `Shrine of ${DUNGEONS[q - 1]}` : DUNGEONS[q - 1],

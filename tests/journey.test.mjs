@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {join, dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {JourneyError, clockText, describe, joinJourney, kindOf, levelView, parseJourney, strength, totals} from '../js/lib/journey.js';
+import {JourneyError, clockText, describe, joinJourney, kindOf, levelView, parseJourney, strength, totals, u6ClockText} from '../js/lib/journey.js';
 
 const data = join(dirname(fileURLToPath(import.meta.url)), '..', 'data');
 const HEAD = '{"journey":1,"game":"uw1","build":"x","fields":["event","level","x","y","z","clock","hp","a","b"]}';
@@ -113,4 +113,39 @@ test('Ultima VIII has names for its items and people', () => {
   assert.equal(n.people[2], 'Devon');
   assert.equal(describe({event: 'get', a: 143, b: 5}, n), 'Got 5 obsidian coins');
   assert.equal(describe({event: 'kill', a: 119, b: 200}, n), 'Killed a skeleton');
+});
+
+const U6 = '{"journey":1,"game":"u6","build":"x","fields":["turn","event","x","y","z","time","type","party","rng"]}';
+const u6log = (...e) => parseJourney([U6, ...e.map((v, i) => JSON.stringify([i, ...v, 4, i]))].join('\n'), 'a');
+
+test('Ultima VI’s log reads like the others: level from z, clock from the date', () => {
+  const j = joinJourney([u6log(['start', 307, 349, 0, '0161-07-28 23:59', 410], ['turn', 307, 350, 0, '0161-08-01 00:00', 410], ['level', 75, 91, 1, '0161-08-01 00:01', 410])]);
+  assert.deepEqual(j.entries.map(e => [e.event, e.level]), [['start', 0], ['step', 0], ['level', 1]]);
+  assert.equal(j.entries[1].clock - j.entries[0].clock, 60);          // months of 28 days
+  assert.equal(u6ClockText(j.entries[0].clock), '7-28-161, 23:59');
+  assert.equal(u6ClockText(j.entries[1].clock), '8-1-161, 00:00');
+  assert.deepEqual([...levelView(j, 1).squares.keys()], ['75,91']);
+  assert.equal(totals(j).steps, 1);
+});
+
+test('Ultima VI: a restore goes back to its one saved game', () => {
+  const t = '0161-07-04 08:18', j = joinJourney([u6log(['save', 5, 5, 0, t, 410], ['turn', 6, 5, 0, t, 410], ['restore', 5, 5, 0, t, 410], ['turn', 5, 6, 0, t, 410])]);
+  assert.deepEqual(j.entries.map(e => e.undone), [false, true, false, false]);
+  assert.equal(describe(j.entries[0], null), 'Saved the game');
+  assert.equal(describe(j.entries[2], null), 'Restored the game');
+});
+
+test('Ultima VI: no line where the lead passes to a member further off, or over the edge of the world', () => {
+  const t = '0161-07-04 08:18', at = (x, y, z, type) => ['turn', x, y, z, t, type];
+  const lines = (...e) => levelView(joinJourney([u6log(...e)]), e[0][3]).paths.length;
+  assert.equal(lines(at(5, 5, 1, 410), at(6, 5, 1, 410)), 1);
+  assert.equal(lines(at(5, 5, 1, 410), at(6, 5, 1, 386)), 1);
+  assert.equal(lines(at(5, 5, 1, 410), at(12, 5, 1, 386)), 2);
+  assert.equal(lines(at(255, 5, 1, 410), at(0, 5, 1, 410)), 2);
+  assert.equal(lines(at(1023, 5, 0, 410), at(0, 5, 0, 410)), 2);
+});
+
+test('Ultima VI’s own events are marked and told', () => {
+  for (const e of ['moongate', 'redgate', 'orb']) { assert.equal(kindOf[e], 'travel'); assert.notEqual(describe({event: e}, null), e); }
+  assert.equal(describe({event: 'level', level: 0}, null, () => 'Britannia'), 'Arrived in Britannia');
 });
