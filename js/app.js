@@ -9,17 +9,24 @@
 //             'hour' reads as HH:00)}]
 //   transient: ['key']             params dropped when changing map unless a link sets them
 //   defaultMap
+//   across(from, to, x, y) -> [x, y] | null
+//                                   optional: the point of map `to` under or over the point x, y of map `from`, when maps
+//                                   of different sizes lie over each other (maps of one size are taken to, square on square)
 //   maps(params, mapId) -> [{id, name, group?, title?, href?}]   groups show as collapsible lists; href: a link to
 //                                       another page (a 3D view) instead of a map
 //   journey: {size, names(), place({level, x, y, z}) -> {map, x, y}, levelOf(mapId) -> level | null, levelName(level),
-//             tile?: {w, h}, clock?(seconds) -> text}
+//             tile?: {w, h}, clock?(seconds) -> text, kinds?: [id]}
 //                                   optional: the game's port logs playthroughs (js/journey.js, docs/journey.md); size:
 //                                   its maps' side in squares; names(): a promise of {items, people}; tile: the log's
-//                                   tiles are diamonds of this size on the map, and place() gives their centres
+//                                   tiles are diamonds of this size on the map, and place() gives their centres; kinds:
+//                                   those of KINDS (js/lib/journey.js) its log has, when not all
 //   href                            instead of all the above: the game is a page of its own, opened when chosen
 //   render(mapId, params) -> view, or a Promise of one:
 //   view = {
-//     title, subtitle, width, height,   size in game squares; square (x, y) spans x..x+1, y..y+1
+//     title, subtitle, width, height,   size in game squares; square (x, y) spans x..x+1, y..y+1. A game's maps all
+//                                       use one unit, so that its squares keep their size from map to map
+//     diagram,                          true: not a place drawn to that scale (it is always shown whole)
+//     middle: [x, y],                   where to look first when the map is opened close up (else its centre)
 //     images: [{src, layer?, at?}],     pixel images (URL, data URL or canvas) stretched over the map,
 //                                       or over at = [x, y, width, height] in squares; drawn first, in
 //                                       order; with a layer id they can be switched off
@@ -28,9 +35,10 @@
 //                                       toggleable parts in elements with data-layer="<layer id>"
 //     layers: [{id, name, swatch, on?}],
 //     features: [{name, x, y, detail?}], what search finds
-//     cell(x, y, at?, off) -> {title, body, links: [{label, map?, params?, focus?: [x, y]}], box?: [x, y, w, h]} | null
+//     cell(x, y, at?, off) -> {title, body, links: [{label, map?, params?, focus?}], box?: [x, y, w, h]} | null
 //                                       at: the exact point clicked, [x, y] in map units (absent for links and search)
 //                                       off: Set of layer ids switched off (what the map shows there)
+//                                       focus: the square the link leads to, [x, y], or a function giving it or a promise
 //                                       box: what to outline instead of the square (e.g. an item's picture)
 //     hover,                            false: no square follows the pointer (maps where a square is a pixel)
 //     coords(x, y) -> string,           the game's own coordinates for a square (a sextant's reading), shown
@@ -63,6 +71,10 @@ let overlay = null;
 let wrapOverlay = null;
 let drawLayer = null, drawnOff = '';
 let images = [];              // [{overlay, layer}]
+let scale = null;             // how big a square is on screen (as a zoom), kept from map to map of a game:
+                              // {game, wanted: the zoom last chosen, used: what the map on screen was opened at}
+let fitted = null;            // the zoom at which the whole map was fitted in the window; null when opened otherwise
+const centres = {};           // game id/map id -> where the map was last centred, [x, y]
 let showing = 0;
 let fileNote = null;
 let nativeZoom = null;        // the zoom at which the pixel images show one image pixel per screen pixel          // what the last save file read gave, shown under its input              // the latest show() call; an older one that finishes late is dropped
@@ -139,6 +151,31 @@ function currentView() {
   return {x: c.lng, y: -c.lat, z: map.getZoom()};
 }
 
+// The map on screen is about to be replaced: note its scale and centre
+function leave() {
+  if (!view) return;
+  // a zoom still under way would end on the next map, at a place of this one: finish it here
+  if (map._animatingZoom) map._onZoomTransitionEnd();
+  if (view.diagram) return;
+  const c = currentView();
+  if (c.z !== scale.used) scale.wanted = c.z;
+  centres[`${view.game.id}/${view.mapId}`] = [c.x, c.y];
+}
+
+// Where to look on a map reached from `from` (a view) when nothing says: the same place if the maps lie over each other,
+// else where the map was last left, else its middle
+function centreFrom(from, game, mapId) {
+  const c = from && !from.diagram && centres[`${game.id}/${from.mapId}`];
+  const same = c && (from.width === view.width && from.height === view.height ? c : game.across?.(from.mapId, mapId, ...c));
+  const [x, y] = same || centres[`${game.id}/${mapId}`] || view.middle || [view.width / 2, view.height / 2];
+  return [Math.max(0, Math.min(view.width, x)), Math.max(0, Math.min(view.height, y))];
+}
+
+// The zoom that keeps the squares the size they had. A small map seen from far out would be a speck: it is at least
+// SMALLEST pixels wide or high, and the size wanted is still there for the next map.
+const SMALLEST = 120;
+const keptZoom = () => Math.max(scale.wanted, Math.log2(SMALLEST / Math.max(view.width, view.height)));
+
 function writeHash(push) {
   const h = hashFor(state.game, state.mapId, state.params, currentView());
   if (push) history.pushState(null, '', h); else history.replaceState(null, '', h);
@@ -146,8 +183,9 @@ function writeHash(push) {
 
 // ---------- navigation ----------
 
-// Change game, map or params; focus is a square to centre on and open.
-function go({game = state.game, mapId, params, focus, push = true} = {}) {
+// Change game, map or params; focus is a square to centre on and open; center a function giving a point to centre on,
+// asked once the map is there (or null).
+function go({game = state.game, mapId, params, focus, center, push = true} = {}) {
   const gameChanged = game !== state.game;
   mapId = mapId || (gameChanged ? game.defaultMap : state.mapId);
   let p = gameChanged ? {} : {...state.params};
@@ -155,13 +193,12 @@ function go({game = state.game, mapId, params, focus, push = true} = {}) {
   if (params) for (const [k, v] of Object.entries(params)) if (v === null) delete p[k]; else p[k] = v;
   state.game = game; state.mapId = mapId; state.params = normalize(game, p);
   if (push) history.pushState(null, '', hashFor(game, mapId, state.params, null));
-  show({focus, keepView: !gameChanged && !focus && mapId === view?.mapId});
+  show({focus, center});
 }
 
-async function show({focus, initialView, keepView} = {}) {
+async function show({focus, center, initialView} = {}) {
   const {game, mapId, params} = state;
   const ticket = ++showing;
-  const before = keepView ? currentView() : null;
   let v;
   try {
     v = await game.render(mapId, params);
@@ -173,7 +210,7 @@ async function show({focus, initialView, keepView} = {}) {
     if (mapId !== game.defaultMap) {
       state.mapId = game.defaultMap;
       history.replaceState(null, '', hashFor(game, state.mapId, params, null));
-      return show({});
+      return show();
     }
     $('#game').value = game.id;
     $('#map-title').innerHTML = `Couldn’t draw this map<small>${esc(e.message)}</small>`;
@@ -181,8 +218,10 @@ async function show({focus, initialView, keepView} = {}) {
   }
   if (ticket !== showing) return;
   map.closePopup();
+  leave();
+  const from = view?.game === game ? view : null, before = from?.mapId === mapId ? currentView() : null;
   view = v;
-  view.mapId = mapId;
+  view.game = game; view.mapId = mapId;
 
   if (overlay) overlay.remove();
   if (wrapOverlay) { wrapOverlay.remove(); wrapOverlay = null; }
@@ -217,15 +256,36 @@ async function show({focus, initialView, keepView} = {}) {
   overlay = L.svgOverlay(svg, bounds, {interactive: false}).addTo(map);
   const shown = view.wrap ? wrapBounds(view) : bounds;
   if (view.wrap) wrapOverlay = L.svgOverlay(wrapSvg(view.width, view.height), shown, {interactive: false, className: 'wrap-arrows'}).addTo(map);
-  map.setMaxBounds(shown.pad(0.5));
+  // the limits of the map before go first, and Leaflet is given the new ones once the map is where it should be: it would
+  // slide the old centre inside them, and go on sliding after that
+  map.setMaxBounds(null);
+  map.options.maxBounds = shown.pad(0.5);   // setView keeps to these
   hoverRect.remove(); selRect.remove();
 
   map.setMinZoom(-6);   // getBoundsZoom clamps to the current minimum
   const fitZoom = map.getBoundsZoom(shown, false, L.point(40, 40));
-  map.setMinZoom(Math.min(fitZoom - 1, 3));
-  if (initialView) map.setView(toLatLng(initialView.x, initialView.y), initialView.z, {animate: false});
-  else if (before) map.setView(toLatLng(before.x, before.y), before.z, {animate: false});
-  else map.fitBounds(shown, {padding: [40, 40], animate: false});
+  const lookAt = ([x, y], z) => {
+    fitted = null;
+    map.setView(toLatLng(x, y), z, {animate: false});
+    map.setMinZoom(Math.min(fitZoom - 1, 3, z));   // after: a zoom under the minimum would be animated up to it
+  };
+  if (focus && !(focus[0] >= 0 && focus[1] >= 0 && focus[0] < view.width && focus[1] < view.height)) focus = null;   // some of Ultima VIII's are off their map
+  const spot = focus ? [focus[0] + .5, focus[1] + .5] : center?.();
+  if (initialView) lookAt([initialView.x, initialView.y], initialView.z);
+  else if (before) {   // the same map again: it stays put, unless the spot is out of sight
+    lookAt([before.x, before.y], before.z);
+    if (spot && !map.getBounds().contains(toLatLng(...spot))) lookAt(spot, before.z);
+  } else if (scale?.game === game && !view.diagram) lookAt(spot || centreFrom(from, game, mapId), keptZoom());
+  else {
+    map.fitBounds(shown, {padding: [40, 40], animate: false});
+    map.setMinZoom(Math.min(fitZoom - 1, 3));
+    fitted = map.getZoom();
+  }
+  map.setMaxBounds(map.options.maxBounds);
+  if (!view.diagram) {
+    const z = map.getZoom(), chosen = initialView || scale?.game !== game;
+    scale = {game, wanted: chosen ? z : scale.wanted, used: z};
+  }
 
   $('#map-title').innerHTML = `${esc(view.title)}${view.subtitle ? `<small>${esc(view.subtitle)}</small>` : ''}`;
   document.title = `${view.title} · ${game.title} · Ultima Cartographer`;
@@ -424,10 +484,17 @@ function openCell(x, y, pan, at) {
   const links = c.links || [];
   const html = `<h4>${esc(c.title)}</h4>${c.body || ''}${journey.cell(x, y)}<p class="xy">x ${x}, y ${y}${view.coords ? ` · ${esc(view.coords(x, y))}` : ''}</p>` +
     (links.length ? `<div class="links">${links.map((l, i) => `<button class="btn" data-link="${i}">${esc(l.label)}</button>`).join('')}</div>` : '');
-  const popup = L.popup({maxWidth: 340, maxHeight: 440, autoPanPadding: [30, 30], autoPanPaddingTopLeft: [30, 110]}).setLatLng(toLatLng(x + .5, y + .1)).setContent(html).openOn(map);
-  for (const b of popup.getElement().querySelectorAll('[data-link]')) b.onclick = () => {
-    const l = links[b.dataset.link];
-    go({mapId: l.map || state.mapId, params: l.params, focus: l.focus});
+  // no taller than leaves its square in view under it: a phone's map is low
+  const maxHeight = Math.max(120, Math.min(440, map.getSize().y - 200));
+  const popup = L.popup({maxWidth: 340, maxHeight, autoPanPadding: [30, 30], autoPanPaddingTopLeft: [30, 110]}).setLatLng(toLatLng(x + .5, y + .1)).setContent(html).openOn(map);
+  for (const b of popup.getElement().querySelectorAll('[data-link]')) b.onclick = async () => {
+    const l = links[b.dataset.link], ticket = showing;
+    let focus = l.focus;
+    if (typeof focus === 'function') {
+      try { focus = await focus(); } catch (e) { console.error(e); focus = null; }
+      if (ticket !== showing) return;   // gone elsewhere meanwhile
+    }
+    go({mapId: l.map || state.mapId, params: l.params, focus});
   };
 }
 
@@ -445,7 +512,13 @@ map.on('zoomend', pixelMode);
 
 $('#side-toggle').onclick = () => {
   $('#side').classList.toggle('collapsed');
-  requestAnimationFrame(() => { map.invalidateSize(); if (overlay) map.fitBounds((wrapOverlay || overlay).getBounds(), {padding: [40, 40]}); });
+  requestAnimationFrame(() => {
+    map.invalidateSize();
+    // a map seen whole is fitted to the new size; one zoomed into keeps its zoom and centre
+    if (!overlay || map.getZoom() !== fitted) return;
+    map.fitBounds((wrapOverlay || overlay).getBounds(), {padding: [40, 40], animate: false});
+    fitted = map.getZoom();
+  });
 };
 
 window.addEventListener('popstate', () => {
@@ -454,7 +527,7 @@ window.addEventListener('popstate', () => {
   show({initialView: h.view});
 });
 
-const journey = heroJourney({map, state, go, bounds: () => L.latLngBounds(toLatLng(0, view.height), toLatLng(view.width, 0))});
+const journey = heroJourney({map, state, go, ready: () => view?.game === state.game && view.mapId === state.mapId, bounds: () => L.latLngBounds(toLatLng(0, view.height), toLatLng(view.width, 0))});
 
 drawGames();
 {

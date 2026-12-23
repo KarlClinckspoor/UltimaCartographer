@@ -42,7 +42,7 @@ block ES modules over `file://`.)
 | `data/u8/` | Written by u8edit (`--export-web`, see `docs/u8-export.md`); checked by `tools/check-u8-export.mjs` |
 | `js/games/uw/engine.js`, `js/games/uw1/`, `js/games/uw2/` | Ultima Underworld I and II top down: every level from the Underworld editor's export, with teleports and stairs as links |
 | `data/uw1/`, `data/uw2/` | Written by the Underworld editor (`export-web`, see `docs/uw-export.md`); checked by `tools/check-uw-export.mjs` |
-| `js/journey.js`, `js/lib/journey.js` | The Hero's journey: a playthrough's log drawn over the Underworld and Ultima VIII maps, with a timeline (`docs/journey.md`) |
+| `js/journey.js`, `js/lib/journey.js` | The Hero's journey: a playthrough's log drawn over the Underworld, Ultima VI and Ultima VIII maps, with a timeline (`docs/journey.md`) |
 | `img/hero.png` | The Hero's journey's marker, the game's own picture of the player (`tools/make-hero.mjs`) |
 | `data/uw1/names.json`, `data/uw2/names.json` | Item and people names from the games' strings (`tools/extract-uw-names.mjs`), for the Hero's journey; `data/u8/names.json` is the same for Ultima VIII, by `u8edit --export-names` |
 | `uwviewer/` | The Underworld levels in 3D (WebGL2), from the same export; open `/uwviewer/` |
@@ -66,6 +66,10 @@ block ES modules over `file://`.)
 
 `#<game>/<map>?<params>&view=<x>,<y>,<zoom>`, in game coordinates. For example
 `#u0/level-3?lucky=42&play=5` is dungeon level 3 for lucky number 42 at level of play 5.
+
+Going from one map to another of the same game keeps the squares the size they are on screen, centred on where the
+way leads, or on the same place where the maps lie over each other. A game's first map is shown whole. A map that would
+be a speck at that size is drawn at least 120 pixels across.
 
 ## Game data
 
