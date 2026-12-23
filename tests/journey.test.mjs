@@ -149,3 +149,18 @@ test('Ultima VI’s own events are marked and told', () => {
   for (const e of ['moongate', 'redgate', 'orb']) { assert.equal(kindOf[e], 'travel'); assert.notEqual(describe({event: e}, null), e); }
   assert.equal(describe({event: 'level', level: 0}, null, () => 'Britannia'), 'Arrived in Britannia');
 });
+
+test('Savage Empire’s log reads as Ultima VI’s does; a new game undoes nothing of the one before', async () => {
+  const head = U6.replace('"u6"', '"se"'), selog = (name, ...e) => parseJourney([head, ...e.map((v, i) => JSON.stringify([i, ...v, 2, i]))].join('\n'), name);
+  const j = joinJourney([selog('1', ['start', 5, 5, 0, '0000-02-03 10:00', 310], ['level', 25, 131, 2, '0000-02-03 10:01', 310]),
+    selog('2', ['new', 412, 294, 0, '0000-01-01 08:00', 310], ['turn', 412, 295, 0, '0000-01-01 08:01', 310])]);
+  assert.equal(j.game, 'se');
+  assert.deepEqual(j.entries.map(e => [e.event, e.level, e.undone]), [['start', 0, false], ['level', 2, false], ['new', 0, false], ['step', 0, false]]);
+  assert.equal(clockText(j.entries[2].clock), 'day 1, 08:00');
+  const {default: se} = await import('../js/games/se/index.js');
+  assert.deepEqual(se.journey.place(j.entries[1]), {map: 'L2', x: 25, y: 131});
+  assert.equal(se.journey.levelOf('L2'), 2);
+  assert.equal(describe(j.entries[1], null, se.journey.levelName), 'Arrived on Level 2');
+  assert.equal(describe({event: 'level', level: 0}, null, se.journey.levelName), 'Arrived in the Valley of Eodon');
+  for (const e of Object.keys(se.journey.words)) assert.ok(kindOf[e], e);
+});

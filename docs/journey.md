@@ -1,6 +1,6 @@
 # The Hero's journey
 
-On the Ultima Underworld I and II, Ultima VI and Ultima VIII maps, the sidebar's **Hero's journey** section opens the logs of a
+On the Ultima Underworld I and II, Ultima VI, Savage Empire and Ultima VIII maps, the sidebar's **Hero's journey** section opens the logs of a
 playthrough and draws it over the levels: the squares visited and the path, both fading with age like the Hero's Path of Breath of the Wild, and marks
 where items were gained or lost, creatures killed, hit points lost, people talked to, games saved, and where the
 player died, was teleported or changed level. A slider and a Play button move through it in time, a smiling face
@@ -33,6 +33,11 @@ page leaves those out. Its own events are `moongate` and `redgate` (entered, at 
 and `orb` (the Orb of the Moons made a red gate). The place logged is that of the member who leads: where the lead passes
 to one standing further off, no line is drawn between them. There is one saved game, so `save` and `restore` have no slot.
 
+Savage Empire's port (u6se-decompiled, `docs/port/PORT.md` there) writes the same fields as Ultima VI's (`"game":"se"`),
+so `parseJourney` tells such logs by their `time` field. `z` is 0 in the Valley of Eodon and 1 to 5 beneath it, and a new
+game begins on `0000-01-01`, so its clock reads as days. It has no moongates or orb; it has `new`, for a new game. In this
+game the Avatar falls unconscious and wakes in Intanya's hut: its module gives `death` and `resurrect` words of their own.
+
 Several files open as one journey, in the order of their names. A last line cut short by a crash is dropped.
 
 ## Play undone by a restore
@@ -50,5 +55,6 @@ opened after the logs of a later one undoes those too: open them apart.
 
 A game's map gets the section when its module has a `journey` property (`js/app.js`, the game module contract):
 the size of its maps, where an entry's place is on them, and its names. A map drawn at an angle gives the size of its diamond tiles (`tile`). A log
-without some kinds of event names those it has (`kinds`). The event names are those of `KINDS` in
+without some kinds of event names those it has (`kinds`), one whose events mean something else gives them its own
+`words`, and one whose port keeps its logs elsewhere than in `journeys` says where (`where`). The event names are those of `KINDS` in
 `js/lib/journey.js`.
