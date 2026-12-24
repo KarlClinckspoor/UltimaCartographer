@@ -2,7 +2,8 @@
 // pictures are drawn from that export by u9viewer/tools/make-pictures.mjs; objects.json and links.json give what a
 // click shows and the ways to other maps. Squares are the game's terrain points with north up: square (x, y) is the
 // point at x and row height - 1 - y. Each place can also be opened in the 3D viewer (u9viewer/).
-import {esc, g, svgDoc, swatch, path, gridSwatch, image, json} from '../../lib/draw.js';
+import {esc, f, g, svgDoc, swatch, path, label, gridSwatch, image, json} from '../../lib/draw.js';
+import {LAYERS as HIDDEN, layerOf, describe, describeArea} from '../../../u9viewer/hidden.js';
 
 const DATA = new URL('../../../u9viewer/data/', import.meta.url);
 const HINT = 'run u9 export-web, then node u9viewer/tools/make-pictures.mjs (u9viewer/EXPORT.md)';
@@ -51,10 +52,28 @@ export default {
     const r = Math.max(.4, W / 1100), dot = (x, y, extra) => `<circle cx="${x + .5}" cy="${y + .5}" ${extra}/>`;
     const wayDot = `r="${r}" fill="${C.way}" stroke="#111" stroke-width="${r / 4}"`, ring = `r="${r * 1.4}" fill="none" stroke="${C.arrive}" stroke-width="${r / 3}"`;
     const squares = by => [...by.keys()].map(k => [k % W, Math.floor(k / W)]);
+    // what the game keeps out of sight: a diamond each, the reach of zones and sensors, and the areas that fill themselves
+    const marks = Object.fromEntries(HIDDEN.map(l => [l.id, []])), sizes = {spawns: r * 1.3, zones: r * .8, things: r * .4, markers: r * .45};
+    objects.forEach((o, i) => { const l = layerOf(o); if (l) marks[l].push({o, i, x: o.x, y: H - o.row}); });
+    const box = ([x0, r0, x1, r1]) => `M${f(x0)} ${f(H - r1)}H${f(x1)}V${f(H - r0)}H${f(x0)}z`, circle = (x, y, q) => `M${f(x - q)} ${f(y)}a${f(q)} ${f(q)} 0 1 0 ${f(q * 2)} 0a${f(q)} ${f(q)} 0 1 0 ${f(-q * 2)} 0`;
+    const reach = marks.zones.map(({o, x, y}) => o.box ? box([o.x - o.box[0] / 2, o.row - o.box[1] / 2, o.x + o.box[0] / 2, o.row + o.box[1] / 2]) : circle(x, y, o.near) + (o.far ? circle(x, y, o.far) : '')).join('');
+    const hiddenSvg = HIDDEN.map(({id: l, color}) => g(l,
+      (l === 'zones' ? path(reach, color, r / 6, `fill="${color}" fill-opacity=".12"`) : '') +
+      (l === 'spawns' ? m.areas.map(a => path(a.boxes.map(box).join(''), color, r / 4, `fill="${color}" fill-opacity=".12" stroke-dasharray="${f(r)} ${f(r * .7)}"`) +
+        label((a.boxes[0][0] + a.boxes[0][2]) / 2, H - a.boxes[0][3] - .4, describeArea(a).title.replace(/^.*?: /, ''), 1.5, '#ffb0a0')).join('') : '') +
+      path(marks[l].map(({x, y}) => { const q = sizes[l]; return `M${f(x)} ${f(y - q)}L${f(x + q)} ${f(y)}L${f(x)} ${f(y + q)}L${f(x - q)} ${f(y)}z`; }).join(''), '#111', r / 4, `fill="${color}" paint-order="stroke"`))).reverse().join('');
+    // those of the layers switched on under a point: the marks it touches, then the zones and areas around it
+    const hiddenAt = ([x, y], off) => {
+      const on = HIDDEN.filter(l => !off.has(l.id)).map(l => l.id), square = q => Math.floor(q.x) === Math.floor(x) && Math.floor(q.y) === Math.floor(y);
+      const list = on.flatMap(l => marks[l].filter(q => square(q) || Math.abs(q.x - x) + Math.abs(q.y - y) <= sizes[l])).map(q => q.o);
+      if (on.includes('zones')) for (const {o} of marks.zones) if (!list.includes(o) && (o.box ? Math.abs(o.x - x) <= o.box[0] / 2 && Math.abs(H - o.row - y) <= o.box[1] / 2 : Math.hypot(o.x - x, H - o.row - y) <= o.near)) list.push(o);
+      return [...list.map(describe), ...(on.includes('spawns') ? m.areas.filter(a => a.boxes.some(b => x >= b[0] && x <= b[2] && H - y >= b[1] && H - y <= b[3])).map(describeArea) : [])];
+    };
+
     let grid = '';
     for (let x = GRID; x < W; x += GRID) grid += `M${x} 0V${H}`;
     for (let y = GRID; y < H; y += GRID) grid += `M0 ${y}H${W}`;
-    const svg = svgDoc(W, H, g('grid', path(grid, '#ffffff', W / 4000, 'opacity=".35"')) + g('arrive', squares(arriveAt).map(([x, y]) => dot(x, y, ring)).join('')) + g('ways', squares(wayAt).map(([x, y]) => dot(x, y, wayDot)).join('')));
+    const svg = svgDoc(W, H, g('grid', path(grid, '#ffffff', W / 4000, 'opacity=".35"')) + hiddenSvg + g('arrive', squares(arriveAt).map(([x, y]) => dot(x, y, ring)).join('')) + g('ways', squares(wayAt).map(([x, y]) => dot(x, y, wayDot)).join('')));
 
     // the whole picture, or closer in the blocks in full detail that the drawn part needs
     const blocks = new Map(), block = (c, q) => { const k = `map-${c}-${q}`; if (!blocks.has(k)) blocks.set(k, image(at(k)).catch(e => { blocks.delete(k); throw e; })); return blocks.get(k); };
@@ -75,9 +94,15 @@ export default {
     }
 
     // the 3D viewer, a little south of a place and above it, looking down at it
-    const viewer = (x, row, height) => `u9viewer/#map=${id}&x=${x.toFixed(1)}${height == null ? '' : `&y=${(height / 32 + 6).toFixed(1)}`}&z=${(row - 7).toFixed(1)}&yaw=0&pitch=-0.6`;
+    const viewer = (x, row, height, off) => {
+      const show = HIDDEN.filter(l => !off.has(l.id)).map(l => l.id).join();
+      return `u9viewer/#map=${id}&x=${x.toFixed(1)}${height == null ? '' : `&y=${(height / 32 + 6).toFixed(1)}`}&z=${(row - 7).toFixed(1)}&yaw=0&pitch=-0.6${show && `&show=${show}`}`;
+    };
     const title = o => o.name ? cap(o.name) : `Object of type ${o.type}`;
-    const cell = (x, y) => {
+    const cell = (x, y, at, off = new Set()) => {
+      const secret = new Map();   // the same words once, with a count
+      for (const {title, text} of hiddenAt(at || [x + .5, y + .5], off)) { const k = `<b>${esc(title)}</b>#. ${esc(text)}`; secret.set(k, (secret.get(k) || 0) + 1); }
+      const secrets = [...secret].map(([k, n]) => k.replace('#', n > 1 ? ` × ${n}` : ''));
       const list = onSquare.get(key(x, y)) || [], out = wayAt.get(key(x, y)) || [], from = [...new Set((arriveAt.get(key(x, y)) || []).map(a => a.from))];
       const seen = new Set(), go = [];
       for (const l of out) {
@@ -91,24 +116,29 @@ export default {
       for (const o of list) counts.set(title(o), (counts.get(title(o)) || 0) + 1);
       const names = [...counts].sort((a, b) => a[0].startsWith('Object of') - b[0].startsWith('Object of')), top = list.reduce((a, o) => Math.max(a, o.height), -Infinity);
       const body = (names.length ? `<ul>${names.slice(0, 14).map(([n, c]) => `<li>${esc(n)}${c > 1 ? ` × ${c}` : ''}</li>`).join('')}</ul>${names.length > 14 ? `<p class="muted">…and ${names.length - 14} more.</p>` : ''}` : '') +
+        secrets.slice(0, 8).map(s => `<p>${s}</p>`).join('') + (secrets.length > 8 ? `<p class="muted">…and ${secrets.length - 8} more hidden here.</p>` : '') +
         (from.length ? `<p>Arrive here from ${esc(from.map(f => f === id ? 'elsewhere on this map' : nameOf(f)).join(', '))}.</p>` : '') +
-        `<p><a href="${viewer(x + .5, H - y - .5, list.length ? top : null)}" target="_blank">Open here in 3D</a></p>`;
-      return {title: go.length && out.length ? 'A way out' : names.length ? names[0][0] : 'No objects here', body, links: go};
+        `<p><a href="${viewer(x + .5, H - y - .5, list.length ? top : null, off)}" target="_blank">Open here in 3D</a></p>`;
+      return {title: go.length && out.length ? 'A way out' : names.length ? names[0][0] : secrets.length ? 'Out of sight' : 'No objects here', body, links: go};
     };
 
     const features = objects.filter(o => o.name && o.drawn).map(o => { const [x, y] = square(o.x, o.row); return {name: cap(o.name), x, y, detail: ''}; });
     for (const [k, ls] of wayAt) for (const to of new Set(ls.map(l => l.toMap))) if (to !== id) features.unshift({name: `Way to ${nameOf(to)}`, x: k % W, y: Math.floor(k / W), detail: 'way'});
+    for (const {o, x, y} of marks.spawns) features.push({name: describe(o).title, x: Math.floor(x), y: Math.floor(y), detail: 'hidden'});
+    for (const a of m.areas) features.push({name: describeArea(a).title, x: Math.floor((a.boxes[0][0] + a.boxes[0][2]) / 2), y: Math.floor(H - (a.boxes[0][1] + a.boxes[0][3]) / 2), detail: 'hidden'});
     return {
       title: nameOf(id), subtitle: 'Ultima IX: Ascension', width: W, height: H, native: pic.detail || pic.whole, svg, draw, cell, features, wrap: m.wraps,
       info: `<h3>${esc(nameOf(id))}</h3>
         <p>${W} × ${H} squares, seen from above with north up, and its ${m.objects.toLocaleString('en')} objects.${m.underground ? ' Ceilings are left out so the rooms show; where floors lie one over another, you see the highest.' : ''}</p>
         ${m.reached ? '' : '<p>No way leads here from Britannia: the game’s files have this map, but it looks like a left-over or a test.</p>'}
         <p>Amber dots are ways to other places: click one to follow it. Blue rings are where they arrive.</p>
+        <p>What the game keeps out of sight has layers of its own, off at first: ${HIDDEN.map(l => `${marks[l.id].length.toLocaleString('en')} ${l.name.toLowerCase()}`).join('; ')}${m.areas.length ? `; and ${m.areas.length} areas where creatures appear, with the generators` : ''}.</p>
         <p><a href="u9viewer/#map=${id}" target="_blank">Open this map in 3D</a></p>`,
       layers: [
         {id: 'map', name: 'Map'},
         {id: 'ways', name: 'Ways to other places', swatch: swatch(`<circle cx=".5" cy=".5" r=".3" fill="${C.way}" stroke="#111" stroke-width=".08"/>`)},
         {id: 'arrive', name: 'Arrivals', swatch: swatch(`<circle cx=".5" cy=".5" r=".3" fill="none" stroke="${C.arrive}" stroke-width=".12"/>`)},
+        ...HIDDEN.map(l => ({id: l.id, name: l.name, swatch: swatch(`<path d="M.5 .12L.88 .5L.5 .88L.12 .5z" fill="${l.color}" stroke="#111" stroke-width=".06"/>`), on: false})),
         {id: 'grid', name: `Grid, every ${GRID} squares`, swatch: gridSwatch, on: false},
       ],
     };

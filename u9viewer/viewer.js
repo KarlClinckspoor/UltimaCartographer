@@ -6,6 +6,7 @@
 // a right-handed space, so the picture is not mirrored.
 
 import {pointAt, readTerrain, readObjects, waterOf} from './data.js';
+import {LAYERS, layerOf, describe, describeArea} from './hidden.js';
 
 const DATA = new URL('data/', import.meta.url);
 const $ = s => document.querySelector(s);
@@ -193,6 +194,60 @@ void main() { vec2 p = iBlock.xy + aPos; vec3 w = vec3(p.x, texelFetch(uWater, p
 in float vDist; flat in int vKind; uniform float uFogEnd; out vec4 frag;
 void main() { vec3 c = vKind == 1 ? vec3(0.36, 0.30, 0.08) : vKind == 2 ? vec3(0.90, 0.22, 0.02) : vec3(0.12, 0.25, 0.45); frag = vec4(mix(c, uFogColor, clamp((vDist - uFogEnd * 0.6) / (uFogEnd * 0.4), 0.0, 1.0)), vKind == 2 ? 0.9 : 0.6); }`);
 
+// what the game keeps out of sight (hidden.js): a diamond at each place, at least a few pixels big, and boxes and rings
+// for how far zones, sensors and spawn areas reach
+const markProg = program(COMMON + `
+in vec3 aPos; in vec3 iPos; uniform vec3 uShift; uniform float uBig; out float vDist; out float vLight;
+void main() { vec3 at = iPos + uShift; vDist = distance(at, uEye); vLight = 0.75 + 0.25 * aPos.y + 0.12 * aPos.x; gl_Position = uViewProj * vec4(gpu(at + aPos * max(uBig, vDist * uBig * 0.03)), 1.0); }`, `
+in float vDist; in float vLight; uniform float uFogEnd; uniform vec3 uColor; out vec4 frag;
+void main() { if (vDist > uFogEnd) discard; frag = vec4(uColor * vLight, 1.0); }`);
+const reachProg = program(COMMON + `
+in vec3 aPos; uniform vec3 uShift; out float vDist;
+void main() { vec3 at = aPos + uShift; vDist = distance(at, uEye); gl_Position = uViewProj * vec4(gpu(at), 1.0); }`, `
+in float vDist; uniform float uFogEnd; uniform vec4 uColor; out vec4 frag;
+void main() { if (vDist > uFogEnd) discard; frag = uColor; }`);
+const rgb = c => [1, 3, 5].map(k => parseInt(c.slice(k, k + 2), 16) / 255);
+const MARKS = LAYERS.map(l => ({...l, rgb: rgb(l.color), size: {spawns: 0.45, zones: 0.3}[l.id] || 0.22}));
+$('#hidden').innerHTML = LAYERS.map(l => `<label class="row"><input type="checkbox" id="show-${l.id}"><i style="background:${l.color}"></i><span>${l.name}</span></label>`).join('');
+const shown = id => $(`#show-${id}`).checked;
+const diamond = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, diamond);
+gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([1, -1].flatMap(y => [[1, 0, 0, 1], [0, 1, -1, 0], [-1, 0, 0, -1], [0, -1, 1, 0]].flatMap(([a, b, c, d]) => [0, y, 0, a, 0, b, c, 0, d]))), gl.STATIC_DRAW);
+// a vertex array of 3-float points from data, or null for none
+function points(prog, data, {instanced = false} = {}) {
+  if (!data.length) return null;
+  const vao = gl.createVertexArray(), buf = gl.createBuffer(); gl.bindVertexArray(vao);
+  const at = (name, b) => { const a = gl.getAttribLocation(prog.p, name); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.enableVertexAttribArray(a); gl.vertexAttribPointer(a, 3, gl.FLOAT, false, 0, 0); return a; };
+  if (instanced) { at('aPos', diamond); gl.vertexAttribDivisor(at('iPos', buf), 1); } else at('aPos', buf);
+  gl.bindBuffer(gl.ARRAY_BUFFER, buf); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(data), gl.STATIC_DRAW); gl.bindVertexArray(null);
+  return {vao, buf, count: data.length / 3};
+}
+const CUBE = [[0, 1, 3, 2], [4, 5, 7, 6], [0, 1, 5, 4], [2, 3, 7, 6], [0, 2, 6, 4], [1, 3, 7, 5]];
+function buildHidden(map) {
+  const out = {marks: {}, reach: {}};
+  for (const {id} of MARKS) {
+    const list = [], lines = [], faces = [];
+    map.objJson.forEach((o, i) => { if (layerOf(o) === id) list.push({o, i, x: o.x, y: o.height / 32, z: o.row}); });
+    const box = (x0, y0, z0, x1, y1, z1) => {
+      const c = [0, 1, 2, 3, 4, 5, 6, 7].map(k => [k & 1 ? x1 : x0, k & 2 ? y1 : y0, k & 4 ? z1 : z0]);
+      for (const [a, b, d, e] of CUBE) { faces.push(...c[a], ...c[b], ...c[d], ...c[a], ...c[d], ...c[e]); lines.push(...c[a], ...c[b], ...c[b], ...c[d], ...c[d], ...c[e], ...c[e], ...c[a]); }
+    };
+    const ring = (x, y, z, r) => { for (let k = 0; k < 48; k++) for (const q of [k, k + 1]) lines.push(x + r * Math.cos(q * Math.PI / 24), y, z + r * Math.sin(q * Math.PI / 24)); };
+    for (const {o, x, y, z} of list) {
+      if (o.box) box(x - o.box[0] / 2, y, z - o.box[1] / 2, x + o.box[0] / 2, y + o.box[2], z + o.box[1] / 2);
+      if (o.near) ring(x, y, z, o.near); if (o.far) ring(x, y, z, o.far);
+    }
+    if (id === 'spawns') for (const a of map.m.areas) for (const [x0, z0, x1, z1] of a.boxes) {   // no height of its own: over the ground it covers
+      let lo = Infinity, hi = -Infinity;
+      for (let z = Math.floor(z0); z <= z1 + 1; z++) for (let x = Math.floor(x0); x <= x1 + 1; x++) { const h = map.heights[pointAt(map.m, x, z)] / 32; lo = Math.min(lo, h); hi = Math.max(hi, h); }
+      box(x0, lo, z0, x1, hi + 2, z1);
+    }
+    out.marks[id] = {list, gl: points(markProg, list.flatMap(q => [q.x, q.y, q.z]), {instanced: true})};
+    out.reach[id] = {lines: points(reachProg, lines), faces: points(reachProg, faces)};
+  }
+  return out;
+}
+function freeHidden(h) { if (h) for (const p of Object.values(h.marks).map(m => m.gl).concat(Object.values(h.reach).flatMap(r => [r.lines, r.faces]))) if (p) { gl.deleteVertexArray(p.vao); gl.deleteBuffer(p.buf); } }
+
 // ---------- terrain grids: one template per step (1, 2, 4, 8 points), with a skirt round the edge ----------
 const grids = [1, 2, 4, 8].map(step => {
   const n = 16 / step, verts = [], idx = [], at = (gx, gy, corner) => { verts.push(gx * step, gy * step, corner); return verts.length / 3 - 1; };
@@ -277,7 +332,7 @@ async function loadMap(id, place) {
   status(`Loading ${m.name || 'map ' + id}…`);
   const W = m.width, H = m.height, {heights, info} = readTerrain(m, await fetchBin(`maps/${id}/terrain.bin`));
   const tex = (fmt, f, data) => { const tx = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, tx); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1); gl.texImage2D(gl.TEXTURE_2D, 0, fmt, W, H, 0, f, fmt === gl.R16UI ? gl.UNSIGNED_SHORT : gl.UNSIGNED_INT, data); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST); return tx; };
-  if (S.map) { gl.deleteTexture(S.map.hTex); gl.deleteTexture(S.map.iTex); gl.deleteTexture(S.map.wTex); }
+  if (S.map) { gl.deleteTexture(S.map.hTex); gl.deleteTexture(S.map.iTex); gl.deleteTexture(S.map.wTex); freeHidden(S.map.hidden); }
   const water = waterOf(m, heights, await fetchBin(`maps/${id}/water.bin`));
   const wTex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, wTex); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.R32F, W, H, 0, gl.RED, gl.FLOAT, water.heights);
@@ -294,7 +349,11 @@ async function loadMap(id, place) {
   map.objects = readObjects(await fetchBin(`maps/${id}/objects.bin`));
   const n = map.objects.n;
   map.links = await fetchJson(`maps/${id}/links.json`);
-  fetchJson(`maps/${id}/objects.json`).then(j => { if (S.map === map) map.objJson = j; });
+  Promise.all([fetchJson(`maps/${id}/objects.json`), fetchBin(`maps/${id}/hidden.bin`)]).then(([j, b]) => {
+    if (S.map !== map) return;
+    map.objJson = j; map.hidden = buildHidden(map); map.ghosts = readObjects(b);
+    for (let i = 0; i < map.ghosts.n; i++) map.ghosts.tint[i * 4 + 3] = layerOf(j[map.ghosts.idx[i]]) === 'things' ? 0.45 : 0;   // only hidden objects as themselves
+  }).catch(e => { if (S.map === map) status(e.message); });
   if (place) { Object.assign(S.cam, place); if (S.cam.y == null) S.cam.y = heightAt(S.cam.x, S.cam.z) + 20; }   // no height: above the ground
   else Object.assign(S.cam, {x: W / 2, z: H / 2, y: Math.max(60, W / 6), yaw: 0, pitch: -0.9});
   $('#map').value = id;
@@ -377,7 +436,9 @@ function frame() {
     gl.disable(gl.CULL_FACE);   // the y/z swap mirrors models: draw both sides (EXPORT.md)
     const runs = [], data = M.instData; let n = 0;
     const byKey = new Map(), clear = [];   // clear: see-through objects, drawn one by one from the farthest
-    for (const [ox, oz] of places) for (let i = 0; i < O.n; i++) {
+    const sets = [O]; if (m.ghosts && shown('things')) sets.push(m.ghosts);
+    for (const O of sets) for (const [ox, oz] of places) for (let i = 0; i < O.n; i++) {
+      const alpha = O.tint[i * 4 + 3]; if (!alpha) continue;
       const md = M.models[O.model[i]]; if (!md) continue;
       const x = O.pos[i * 3] + ox, y = O.pos[i * 3 + 1], z = O.pos[i * 3 + 2] + oz;
       const d = Math.hypot(x - c.x, y - c.y, z - c.z);
@@ -387,11 +448,11 @@ function frame() {
       let lod = 0;
       while (lod < md.lods.length - 1 && md.dist[lod] != null && d > md.dist[lod]) lod++;
       const key = O.model[i] * 8 + lod;
-      if (O.tint[i * 4 + 3] < 1) { clear.push([d, key, i, ox, oz]); continue; }
+      if (alpha < 1) { clear.push([d, key, i, ox, oz, O]); continue; }
       if (!byKey.has(key)) byKey.set(key, []);
       byKey.get(key).push(i, ox, oz);
     }
-    const put = (i, ox, oz) => {
+    const put = (i, ox, oz, O = m.objects) => {
       const at = n++ * 14;
       data[at] = O.pos[i * 3] + ox; data[at + 1] = O.pos[i * 3 + 1]; data[at + 2] = O.pos[i * 3 + 2] + oz;
       data.set(O.quat.subarray(i * 4, i * 4 + 4), at + 3); data.set(O.scale.subarray(i * 3, i * 3 + 3), at + 7); data.set(O.tint.subarray(i * 4, i * 4 + 4), at + 10);
@@ -402,7 +463,7 @@ function frame() {
       for (let k = 0; k < list.length; k += 3) put(list[k], list[k + 1], list[k + 2]);
     }
     const clearRuns = [];
-    for (const [, key, i, ox, oz] of clear.sort((a, b) => b[0] - a[0])) { if (n + 1 > data.length / 14) break; clearRuns.push([key, n, 1]); put(i, ox, oz); }
+    for (const [, key, i, ox, oz, from] of clear.sort((a, b) => b[0] - a[0])) { if (n + 1 > data.length / 14) break; clearRuns.push([key, n, 1]); put(i, ox, oz, from); }
     objsDrawn = n;
     common(modelProg);
     gl.bindVertexArray(M.vao);
@@ -429,6 +490,17 @@ function frame() {
     gl.depthMask(true); gl.disable(gl.BLEND);
   }
 
+  // out of sight: the diamonds before the water, which hides what is under it from what is drawn later
+  const hid = m.hidden && MARKS.filter(l => shown(l.id));
+  if (hid?.length) {
+    common(markProg); gl.disable(gl.CULL_FACE);
+    for (const l of hid) {
+      const p = m.hidden.marks[l.id].gl; if (!p) continue;
+      gl.uniform3f(markProg.u.uColor, ...l.rgb); gl.uniform1f(markProg.u.uBig, l.size); gl.bindVertexArray(p.vao);
+      for (const [ox, oz] of places) { gl.uniform3f(markProg.u.uShift, ox, 0, oz); gl.drawArraysInstanced(gl.TRIANGLES, 0, 24, p.count); }
+    }
+  }
+
   // water
   if ($('#water').checked && m.water.length) {
     common(waterProg); gl.disable(gl.CULL_FACE);
@@ -447,6 +519,15 @@ function frame() {
       gl.drawArraysInstanced(gl.TRIANGLES, 0, g.count, list.length / 3);
     });
     gl.disable(gl.BLEND);
+  }
+  if (hid?.length) {
+    common(reachProg); gl.disable(gl.CULL_FACE); gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false);
+    for (const l of hid) for (const [p, mode, alpha] of [[m.hidden.reach[l.id].faces, gl.TRIANGLES, 0.1], [m.hidden.reach[l.id].lines, gl.LINES, 0.9]]) {
+      if (!p) continue;
+      gl.uniform4f(reachProg.u.uColor, ...l.rgb, alpha); gl.bindVertexArray(p.vao);
+      for (const [ox, oz] of places) { gl.uniform3f(reachProg.u.uShift, ox, 0, oz); gl.drawArrays(mode, 0, p.count); }
+    }
+    gl.depthMask(true); gl.disable(gl.BLEND);
   }
   gl.bindVertexArray(null);
   S.stats = {tilesDrawn, objsDrawn};
@@ -509,18 +590,31 @@ function pick(px, py) {
   const dir = norm([f[0] + r[0] * nx + u[0] * ny, f[1] + r[1] * nx + u[1] * ny, f[2] + r[2] * nx + u[2] * ny]);
   let hit = null;
   for (let s = 0; s < S.dist * 1.5; s += 0.25) { const x = c.x + dir[0] * s, y = c.y + dir[1] * s, z = c.z + dir[2] * s; if (y <= heightAt(x, z)) { hit = [x, y, z]; break; } }
-  if (!hit) return;
+  // a diamond under the pointer, nearer than the ground there, goes before anything else
+  const list = m.objJson || [], far = hit ? Math.hypot(hit[0] - c.x, hit[1] - c.y, hit[2] - c.z) + 1 : S.dist;
+  let best = -1, mark = Infinity;
+  if (m.hidden) for (const l of MARKS) if (shown(l.id)) for (const {i, x, y, z} of m.hidden.marks[l.id].list) for (const [ox, oz] of copies(m.m, c, S.dist)) {
+    const v = [x + ox - c.x, y - c.y, z + oz - c.z], deep = dot(v, f), d = Math.hypot(...v);
+    if (deep <= 0 || d > far || d >= mark) continue;
+    const px1 = (dot(v, r) / deep / t / (w / h) + 1) / 2 * w, py1 = (1 - dot(v, u) / deep / t) / 2 * h, size = Math.max(l.size, d * l.size * 0.03) / deep / t / 2 * h;
+    if (Math.abs(px1 - px) + Math.abs(py1 - py) <= Math.max(6, size + 2)) { mark = d; best = i; }
+  }
+  if (!hit && best < 0) return;
+  hit ||= [list[best].x, list[best].height / 32, list[best].row];
   if (m.m.wraps) { hit[0] = (hit[0] % m.W + m.W) % m.W; hit[2] = (hit[2] % m.H + m.H) % m.H; }
   const onMap = (x, row) => `<p><a href="../#u9/M${m.id}?view=${x.toFixed(1)},${(m.H - row).toFixed(1)},4">Show on the map</a></p>`;
-  const O = m.objects, list = m.objJson || [];
-  let best = -1, bd = 3;
-  for (let i = 0; i < list.length; i++) { const o = list[i], d = Math.hypot(o.x - hit[0], o.row - hit[2]); if (d < bd) { bd = d; best = i; } }
+  // else the nearest object that shows, or that leads somewhere
+  const leads = new Set(m.links.map(l => l.object));
+  let bd = 3;
+  if (best < 0) for (let i = 0; i < list.length; i++) { const o = list[i], l = layerOf(o); if (!leads.has(i) && !(l ? shown(l) : o.drawn)) continue; const d = Math.hypot(o.x - hit[0], o.row - hit[2]); if (d < bd) { bd = d; best = i; } }
   const box = $('#info');
+  // the spawn areas around the place clicked, with the generators
+  const areas = shown('spawns') ? m.m.areas.filter(a => a.boxes.some(b => hit[0] >= b[0] && hit[0] <= b[2] && hit[2] >= b[1] && hit[2] <= b[3])).map(describeArea).map(a => `<p><b>${esc(a.title)}</b>. ${esc(a.text)}</p>`).join('') : '';
   const link = best >= 0 ? m.links.find(l => l.object === best) : null;
-  if (best < 0) { box.style.display = 'block'; box.innerHTML = `<h2>Ground</h2><p>x ${hit[0].toFixed(1)}, y ${hit[2].toFixed(1)} · height ${(hit[1] * 32).toFixed(0)}</p>` + onMap(hit[0], hit[2]); return; }
-  const o = list[best];
+  if (best < 0) { box.style.display = 'block'; box.innerHTML = `<h2>Ground</h2><p>x ${hit[0].toFixed(1)}, y ${hit[2].toFixed(1)} · height ${(hit[1] * 32).toFixed(0)}</p>` + areas + onMap(hit[0], hit[2]); return; }
+  const o = list[best], secret = layerOf(o) ? describe(o) : null;
   box.style.display = 'block';
-  box.innerHTML = `<h2>${esc(o.name || 'type ' + o.type)}</h2><p>Type ${o.type}${o.model != null ? `, model ${o.model}` : ''} · ${o.fixed ? 'can’t be moved' : 'can be moved'}${o.drawn ? '' : ' · not shown in the game'}<br>x ${o.x.toFixed(1)}, y ${o.row.toFixed(1)}, height ${o.height}</p>` + onMap(o.x, o.row) +
+  box.innerHTML = `<h2>${esc(secret?.title || o.name || 'type ' + o.type)}</h2>${secret ? `<p>${esc(secret.text)}</p>` : ''}<p>Type ${o.type}${o.model != null ? `, model ${o.model}` : ''} · ${o.fixed ? 'can’t be moved' : 'can be moved'}${o.drawn ? '' : ' · not shown in the game'}<br>x ${o.x.toFixed(1)}, y ${o.row.toFixed(1)}, height ${o.height}${o.link ? `, link ${o.link}` : ''}</p>` + areas + onMap(o.x, o.row) +
     (link ? `<p>Leads to <b>${esc(mapName(link.toMap))}</b></p><button id="go">Go there</button>` : '') + `<button id="close">Close</button>`;
   $('#close').onclick = () => { box.style.display = 'none'; };
   if (link) $('#go').onclick = () => { box.style.display = 'none'; loadMap(link.toMap, link.toX != null ? {x: link.toX, z: link.toRow, y: (link.toHeight || 0) / 32 + 20, pitch: -0.5} : null); };
@@ -528,10 +622,11 @@ function pick(px, py) {
 const esc = s => String(s).replace(/[&<>"]/g, ch => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[ch]));
 const mapName = id => { const m = S.manifest.maps.find(q => q.id === id); return m ? (m.name || `map ${id}`) : `map ${id}`; };
 
-// ---------- the address: #map=9&x=..&y=..&z=..&yaw=..&pitch=.. ----------
+// ---------- the address: #map=9&x=..&y=..&z=..&yaw=..&pitch=..&show=spawns,zones.. ----------
 let hashTimer = 0;
 const scheduleHash = () => { clearTimeout(hashTimer); hashTimer = setTimeout(writeHash, 400); };
-function writeHash() { if (!S.map) return; $('#panel h1 a').href = `../#u9/M${S.map.id}`; const c = S.cam; history.replaceState(null, '', `#map=${S.map.id}&x=${c.x.toFixed(1)}&y=${c.y.toFixed(1)}&z=${c.z.toFixed(1)}&yaw=${c.yaw.toFixed(3)}&pitch=${c.pitch.toFixed(3)}`); }
+function writeHash() { if (!S.map) return; $('#panel h1 a').href = `../#u9/M${S.map.id}`; const c = S.cam; history.replaceState(null, '', `#map=${S.map.id}&x=${c.x.toFixed(1)}&y=${c.y.toFixed(1)}&z=${c.z.toFixed(1)}&yaw=${c.yaw.toFixed(3)}&pitch=${c.pitch.toFixed(3)}${showing()}`); }
+const showing = () => { const on = LAYERS.filter(l => shown(l.id)).map(l => l.id).join(); return on && `&show=${on}`; };
 const readHash = () => Object.fromEntries(new URLSearchParams(location.hash.slice(1)));
 
 // ---------- start ----------
@@ -547,7 +642,8 @@ const readHash = () => Object.fromEntries(new URLSearchParams(location.hash.slic
     const tt = S.manifest.textures.terrain;
     if (tt.count > MAX_LAYERS) throw new Error(`Your graphics card can’t hold all the ground textures (${tt.count} needed, ${MAX_LAYERS} allowed).`);
     S.terrainTex = await textureArray(tt.size, tt.count, tt.files);
-    const h = readHash(), id = +(h.map || 9);
+    const h = readHash(), id = +(h.map || 9), on = (h.show || '').split(',');
+    for (const l of LAYERS) { const box = $(`#show-${l.id}`); box.checked = on.includes(l.id); box.onchange = writeHash; }
     requestAnimationFrame(frame);
     // a hand-edited address can hold anything: a camera with a NaN in it draws nothing (no height: loadMap puts it above the ground)
     const place = Number.isFinite(+h.x) && Number.isFinite(+h.z) && h.x && h.z ? {x: +h.x, y: Number.isFinite(+h.y) && h.y ? +h.y : null, z: +h.z, yaw: +h.yaw || 0, pitch: +h.pitch || -0.5} : null;

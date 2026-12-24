@@ -20,6 +20,8 @@
   #info button { margin: 4px 4px 0 0; background: #23241f; color: #e4e1d6; border: 1px solid #34352f; border-radius: 4px; padding: 4px 8px; cursor: pointer; }
   .row { display: flex; gap: 8px; align-items: center; }
   .row input[type=checkbox] { margin: 0; }
+  #panel label.row { display: flex; margin: 3px 0; }
+  .row i { flex: none; margin: 0 2px; width: 9px; height: 9px; transform: rotate(45deg); border: 1px solid #111; }
   /* touch: drag to turn (no page scrolling on the canvas), a button to walk forward, a panel that folds away */
   canvas { touch-action: none; }
   #walk { position: absolute; left: 50%; bottom: 22px; transform: translateX(-50%); display: none; font: 600 16px system-ui, sans-serif;
@@ -41,6 +43,8 @@
   <label>Show</label>
   <div class="row"><input type="checkbox" id="models" checked><span>Objects</span>
     <input type="checkbox" id="water" checked><span>Water</span></div>
+  <label>Out of sight in the game</label>
+  <div id="hidden"></div>
   <label for="dist">Draw distance: <span id="distv"></span></label>
   <input type="range" id="dist" min="32" max="1024" value="256">
   <div id="status">Loading…</div>

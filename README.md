@@ -356,6 +356,9 @@ as small labels in a corner of the cell.
   within a picture of 1024 or 2048 pixels.
 - Water stands where the game puts it: at the map's level, and around "Water" objects at theirs, which also say
   whether it is water, sludge or lava. Both views draw liquids in flat colours, not with the game's moving pictures.
+- What the game keeps out of sight has four layers in both views, off at first (`u9viewer/hidden.js`): monster
+  generators, with the areas that fill themselves; trigger zones and sensors, at the size they work at; objects that
+  a script brings in later; and markers, lights and timers. A click says what each makes or does.
 
 ## Credits
 

@@ -12,7 +12,7 @@ const size = p => statSync(join(dir, p)).size;
 const mb = n => (n / 1048576).toFixed(1) + ' MB';
 
 const man = J('manifest.json');
-check('format u9web v3', man.format === 'u9web' && man.version === 3);
+check('format u9web v4', man.format === 'u9web' && man.version === 4);
 for (const f of man.textures.terrain.files) check(`exists ${f}`, existsSync(join(dir, f)));
 const arrays = man.textures.model;
 for (const a of arrays) { for (const f of a.files) check(`exists ${f}`, existsSync(join(dir, f))); check(`modes ${a.size}`, size(a.modes) === a.count, `${size(a.modes)} vs ${a.count}`); }
@@ -82,6 +82,13 @@ for (const m of man.maps) {
   check(`map ${m.id}: tints and opacities`, badTint === 0, `${badTint}`);
   check(`map ${m.id}: grouped by model`, unsorted === 0, `${unsorted}`);
   check(`map ${m.id}: index into objects.json`, badRef === 0, `${badRef}`);
+  const hb = readFileSync(join(dir, p + 'hidden.bin')), hv = new DataView(hb.buffer, hb.byteOffset, hb.byteLength);
+  let badHidden = 0;
+  for (let i = 0; i + 36 <= hb.length; i += 36) { const idx = hv.getUint16(i + 22, true); if (!models[hv.getUint16(i + 20, true)] || !oj[idx] || oj[idx].drawn) badHidden++; }
+  check(`map ${m.id}: hidden.bin`, hb.length % 36 === 0 && badHidden === 0, `${badHidden}`);
+  check(`map ${m.id}: generators, zones and sensors`, oj.every(o => o.fixed ? !o.spawn && !o.box : o.type === 3803 ? o.spawn && o.spawn.type >= 0 && o.spawn.chance >= 0 && o.spawn.most >= 0
+    : o.type === 1111 || o.type === 5608 ? o.box?.length === 3 && o.box.every(v => v > 0) && o.who >= 0 && o.who <= 3 : o.type !== 5113 || (o.near >= 0 && o.far >= 0)));
+  check(`map ${m.id}: spawn areas`, m.areas.every(a => a.creatures.length && a.boxes.length && a.boxes.every(([x0, z0, x1, z1]) => x0 < x1 && z0 < z1 && x0 >= 0 && z0 >= 0 && x1 <= m.width && z1 <= m.height)));
   const wb = readFileSync(join(dir, p + 'water.bin')), wv = new DataView(wb.buffer, wb.byteOffset, wb.byteLength);
   let badWater = 0;
   for (let i = 0; i + 136 <= wb.length; i += 136) if (wv.getUint16(i, true) >= m.width / 8 || wv.getUint16(i + 2, true) >= m.height / 8 || wv.getUint16(i + 4, true) > 3 || wv.getUint16(i + 6, true) > 1) badWater++;

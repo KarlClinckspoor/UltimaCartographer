@@ -48,13 +48,14 @@ data/
   maps/<N>/terrain.bin          the map's terrain
   maps/<N>/water.bin            the water around its "Water" objects
   maps/<N>/objects.bin          its objects, grouped by model
+  maps/<N>/hidden.bin           the objects the game doesn't show, as in objects.bin
   maps/<N>/objects.json         what the viewer shows when an object is clicked
   maps/<N>/links.json           its map changes
   maps/<N>/map*.webp            its picture from above, and pictures.json: not the editor's, see "Pictures"
 ```
 
 Little-endian throughout. `.bin` files have no header; their layouts are described in `manifest.json` / below,
-and `manifest.json` carries `"format": "u9web", "version": 3`.
+and `manifest.json` carries `"format": "u9web", "version": 4`.
 
 ## Coordinates
 
@@ -73,7 +74,7 @@ Rotations are the stored quaternions, normalised, converted to world axes by the
 
 ```json
 {
-  "format": "u9web", "version": 3,
+  "format": "u9web", "version": 4,
   "textures": {
     "terrain": {"size": 128, "files": ["textures/terrain-0.png", "..."], "count": 412},
     "model": [{"size": 64, "files": ["textures/model64-0.png"], "count": 230, "modes": "textures/model64.modes"}]
@@ -82,6 +83,7 @@ Rotations are the stored quaternions, normalised, converted to world axes by the
     {"id": 9, "name": "Britannia", "width": 1024, "height": 1024, "tilesX": 64, "tilesY": 64,
      "waterHeight": 123.5, "waveAmplitude": 2.0, "underground": false, "wraps": true, "reached": true,
      "fogs": [{"x": 704.2, "row": 150.4, "height": 711, "colour": [128, 128, 128], "range": 50, "strength": 45}],
+     "areas": [{"area": 69, "chance": 75, "creatures": [{"type": 19, "name": "Bandit", "weight": 2}], "boxes": [[407.7, 423.7, 416.3, 432.2]]}],
      "objects": 41234, "links": 57}
   ]
 }
@@ -94,6 +96,10 @@ Rotations are the stored quaternions, normalised, converted to world axes by the
 - `reached`: ways (links.json) lead here from Britannia, map 9, directly or through other maps.
 - `fogs`: objects of type 5269 that are on when the game starts. Within `range` (world units) the haze takes their
   `colour` and thickens, by (cos(pi x distance / range) + 1) / 2 x `strength` percent (u9.exe 0x5B97E0).
+
+- `areas`: the places that fill themselves with creatures (`Spawns.AreasOf`: areas.flx, kinds 2 and 3; u9.exe
+  0x4135E0). Each time an 8 x 8 block of points whose middle is in one of the `boxes` (west, south, east, north, in
+  points) is loaded, one creature appears with `chance` + 1 percent, chosen by `weight`; it goes when the block does.
 
 ## Textures
 
@@ -223,6 +229,19 @@ later; u9.exe 0x4CBA30), objects as good as fully see-through, and light sources
 number (0 if none), `book` the type's book field. More fields (usecode, flags, weight) are welcome: the viewer
 shows whatever is there.
 
+Three kinds of object say how far they reach or what they make (`Spawns`):
+
+- monster generators (3803; not those in `fixed.N`, which have no settings and make nothing): `"spawn": {"type": 192, "name": "Goblin Grunt", "chance": 40, "most": 2, "link": 0}`. The
+  creature's type (0: none), the chance in percent each time the place is loaded, how many of its kind may already be
+  within 1900 object units, and the link number it gets (u9.exe 0x5E9A30). Flag 0x4000 switches a generator off;
+- trigger zones (1111) and detectors (5608): `"box": [width, depth, height]` in points, centred on the object and
+  upwards from it (0x4CBD80), and `"who"`: 0 everything, 1 and 2 the Avatar, 3 things with the same link;
+- proximity sensors (5113): `"near"` and `"far"` in points (0x636330).
+
+`hidden.bin` has the undrawn objects whose model has something to draw (types 1111 and 1134 never do), in
+`objects.bin`'s layout and order; its opacity can be 0. `hidden.js` sorts what the game keeps out of sight into the
+layers of the 2D maps and the viewer, and says what each thing does.
+
 ## links.json (per map)
 
 `MapLinks` for the map, one entry per map change:
@@ -283,6 +302,8 @@ Where the editor's output differs from or adds to the text above:
 - **Version 2:** bit 15 of the terrain points (the diagonal) and the objects' scale were added.
 - **Version 3:** `water.bin`, the objects' tint and opacity, and the manifest's `underground`, `wraps`, `reached` and
   `fogs` were added.
+- **Version 4:** `hidden.bin`, `spawn`, `box`, `who`, `near` and `far` in `objects.json`, and the manifest's `areas`
+  were added.
 - **Size report** (Debug build, this machine): Britannia alone 73 MB in 8 s, of which model textures at 128 px are
   37 MB, `models.bin` 15 MB, `terrain.bin` 5.5 MB, `objects.json` 5.1 MB. Every map: 180 MB in 14 s (model
   textures 58 MB, `models.bin` 25 MB). `--texture-max 64` is the obvious first saving.
