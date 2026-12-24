@@ -76,21 +76,28 @@ export default {
     const svg = svgDoc(W, H, g('grid', path(grid, '#ffffff', W / 4000, 'opacity=".35"')) + hiddenSvg + g('arrive', squares(arriveAt).map(([x, y]) => dot(x, y, ring)).join('')) + g('ways', squares(wayAt).map(([x, y]) => dot(x, y, wayDot)).join('')));
 
     // the whole picture, or closer in the blocks in full detail that the drawn part needs
-    const blocks = new Map(), block = (c, q) => { const k = `map-${c}-${q}`; if (!blocks.has(k)) blocks.set(k, image(at(k)).catch(e => { blocks.delete(k); throw e; })); return blocks.get(k); };
+    const blocks = new Map(), KEEP = 96;   // the blocks used last: each takes some megabytes once drawn
+    const block = (scale, c, q) => {
+      const k = `map-${scale}-${c}-${q}`, had = blocks.get(k) || image(at(k)).catch(e => { blocks.delete(k); throw e; });
+      blocks.delete(k); blocks.set(k, had);
+      if (blocks.size > KEEP) blocks.delete(blocks.keys().next().value);
+      return had;
+    };
     async function draw(canvas, x0, y0, span, off) {
       const ctx = canvas.getContext('2d'), s = canvas.width / span, parts = [];
       if (!off.has('map')) {
-        if (!pic.detail || s <= pic.whole) parts.push([whole, 0, 0, W, H]);
+        const scale = pic.levels?.find(l => l >= s) || pic.levels?.at(-1);
+        if (!scale || s <= pic.whole) parts.push([whole, 0, 0, W, H]);
         else {
-          const side = pic.block / pic.detail;   // points a block
+          const side = pic.block / scale;   // points a block
           for (let q = Math.max(0, Math.floor(y0 / side)); q * side < Math.min(H, y0 + span); q++)
-            for (let c = Math.max(0, Math.floor(x0 / side)); c * side < Math.min(W, x0 + span); c++) parts.push([block(c, q), c * side, q * side]);
+            for (let c = Math.max(0, Math.floor(x0 / side)); c * side < Math.min(W, x0 + span); c++) parts.push([block(scale, c, q), c * side, q * side, scale]);
         }
       }
-      const ready = await Promise.all(parts.map(async ([img, ...rest]) => [await img, ...rest]));
+      const ready = await Promise.all(parts.map(async ([from, x, y, w, h]) => { const img = await from; return h ? [img, x, y, w, h] : [img, x, y, img.width / w, img.height / w]; }));   // w: the block's pixels a square
       ctx.clearRect(0, 0, canvas.width, canvas.height);
       ctx.imageSmoothingQuality = 'high';
-      for (const [img, x, y, w = img.width / pic.detail, h = img.height / pic.detail] of ready) ctx.drawImage(img, (x - x0) * s, (y - y0) * s, w * s, h * s);
+      for (const [img, x, y, w, h] of ready) ctx.drawImage(img, (x - x0) * s, (y - y0) * s, w * s, h * s);
     }
 
     // the 3D viewer, a little south of a place and above it, looking down at it
@@ -127,7 +134,7 @@ export default {
     for (const {o, x, y} of marks.spawns) features.push({name: describe(o).title, x: Math.floor(x), y: Math.floor(y), detail: 'hidden'});
     for (const a of m.areas) features.push({name: describeArea(a).title, x: Math.floor((a.boxes[0][0] + a.boxes[0][2]) / 2), y: Math.floor(H - (a.boxes[0][1] + a.boxes[0][3]) / 2), detail: 'hidden'});
     return {
-      title: nameOf(id), subtitle: 'Ultima IX: Ascension', width: W, height: H, native: pic.detail || pic.whole, svg, draw, cell, features, wrap: m.wraps,
+      title: nameOf(id), subtitle: 'Ultima IX: Ascension', width: W, height: H, native: pic.levels?.at(-1) || pic.whole, svg, draw, cell, features, wrap: m.wraps,
       info: `<h3>${esc(nameOf(id))}</h3>
         <p>${W} × ${H} squares, seen from above with north up, and its ${m.objects.toLocaleString('en')} objects.${m.underground ? ' Ceilings are left out so the rooms show; where floors lie one over another, you see the highest.' : ''}</p>
         ${m.reached ? '' : '<p>No way leads here from Britannia: the game’s files have this map, but it looks like a left-over or a test.</p>'}

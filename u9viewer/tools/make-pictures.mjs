@@ -1,8 +1,8 @@
 // Draws the Ultima IX maps from above, for the 2D maps (js/games/u9), from the U9 editor's export (u9viewer/data).
 // Usage: node u9viewer/tools/make-pictures.mjs [--maps 9,16] [--out folder]     (needs ImageMagick's `magick` for WebP)
 //
-// Writes maps/<N>/map.webp, the whole map; where that is coarser than the map deserves also map-<column>-<row>.webp,
-// blocks of BLOCK pixels in full detail; and pictures.json, the pixels a point of each. North is up.
+// Writes maps/<N>/map.webp, the whole map; where that is coarser than the map deserves also closer levels, in blocks of
+// BLOCK pixels, map-<pixels a point>-<column>-<row>.webp; and pictures.json, the pixels a point of each. North is up.
 //
 // Straight down, no perspective. Only faces that look up are drawn: the dungeons' pieces are one-sided, so their
 // ceilings drop out and the rooms show. Light and water are the 3D viewer's; glows and smoke are left out.
@@ -23,8 +23,11 @@ const LIQUID = [[31, 64, 115, 0.6], [92, 77, 20, 0.6], [230, 56, 5, 0.9], [31, 6
 
 const STALACTITE = 1798;   // this model's one untextured face is a lid, which the ceiling hides in the game
 
-// pixels a point: the places the game takes you to in detail, the left-over and test maps smaller
-const scaleOf = m => { const w = Math.max(m.width, m.height); return m.reached ? (w > 256 ? 8 : 16) : Math.max(1, (w >= 512 ? 2048 : 1024) / w); };
+// pixels a point: the places the game takes you to in detail, the left-over and test maps smaller. The ground's textures
+// have 128, but 64 here looks hardly better than 32 and takes five times the space.
+const scaleOf = m => { const w = Math.max(m.width, m.height); return m.reached ? 32 : Math.max(1, (w >= 512 ? 2048 : 1024) / w); };
+// the levels in blocks: that, and each a quarter as fine that is still finer than the whole picture
+const levelsOf = (s, whole) => { const l = []; for (; s > whole; s /= 4) l.unshift(s); return l; };
 
 if (isMainThread) await main(); else work();
 
@@ -40,8 +43,14 @@ async function main() {
     const s = scaleOf(m), w = m.width * s, h = m.height * s, whole = Math.min(s, WHOLE / Math.max(m.width, m.height));
     const pic = {m, whole, rgb: Buffer.alloc(m.width * whole * m.height * whole * 3), left: 0};
     mkdirSync(join(out, 'maps', String(m.id)), {recursive: true});
-    pictures[m.id] = {whole, ...(whole < s ? {detail: s, block: BLOCK} : {})};
-    for (let y = 0; y < h; y += BLOCK) for (let x = 0; x < w; x += BLOCK) { pic.left++; jobs.push({pic, x, y, w: Math.min(BLOCK, w - x), h: Math.min(BLOCK, h - y), s}); }
+    const levels = levelsOf(s, whole);
+    pictures[m.id] = {whole, ...(levels.length ? {levels, block: BLOCK} : {})};
+    pic.coarse = levels.slice(0, -1).map(scale => ({scale, blocks: new Map()}));
+    const mine = [];
+    for (let y = 0; y < h; y += BLOCK) for (let x = 0; x < w; x += BLOCK) { pic.left++; mine.push({pic, x, y, w: Math.min(BLOCK, w - x), h: Math.min(BLOCK, h - y), s, file: levels.length ? join(out, 'maps', String(m.id), `map-${s}-${x / BLOCK}-${y / BLOCK}.webp`) : null}); }
+    // those that share a coarser block one after another, so that few of those are open at a time
+    const G = BLOCK * 4, order = j => Math.floor(j.y / G) * 1e4 + Math.floor(j.x / G);
+    jobs.push(...mine.sort((a, b) => order(a) - order(b)));
   }
   const total = jobs.length, t0 = Date.now(); let done = 0;
   await Promise.all(Array.from({length: Math.min(WORKERS, total)}, () => new Promise((resolve, reject) => {
@@ -50,12 +59,25 @@ async function main() {
     const next = () => { job = jobs.shift(); if (!job) { worker.terminate(); resolve(); return; } const {pic, ...j} = job; worker.postMessage({id: pic.m.id, m: pic.m, ...j}); };
     worker.on('error', reject);
     worker.on('message', rgb => {
-      const {pic, x, y, w, h, s} = job, k = s / pic.whole, W = pic.m.width * pic.whole;
-      if (k > 1) webp(join(out, 'maps', String(pic.m.id), `map-${x / BLOCK}-${y / BLOCK}.webp`), w, h, rgb);
-      for (let py = 0; py < h; py += k) for (let px = 0; px < w; px += k) for (let c = 0; c < 3; c++) {
-        let sum = 0;
-        for (let b = 0; b < k; b++) for (let a = 0; a < k; a++) sum += rgb[((py + b) * w + px + a) * 3 + c];
-        pic.rgb[(((y + py) / k) * W + (x + px) / k) * 3 + c] = sum / (k * k);
+      const {pic, x, y, w, h, s} = job, W = pic.m.width * pic.whole;
+      // this block k times smaller, put at (x0, y0) of a picture W wide
+      const shrink = (k, to, W, x0, y0) => {
+        for (let py = 0; py < h; py += k) for (let px = 0; px < w; px += k) for (let c = 0; c < 3; c++) {
+          let sum = 0;
+          for (let b = 0; b < k; b++) for (let a = 0; a < k; a++) sum += rgb[((py + b) * w + px + a) * 3 + c];
+          to[((y0 + py / k) * W + x0 + px / k) * 3 + c] = sum / (k * k);
+        }
+      };
+      shrink(s / pic.whole, pic.rgb, W, x / (s / pic.whole), y / (s / pic.whole));
+      for (const {scale, blocks} of pic.coarse) {
+        const k = s / scale, side = BLOCK * k, c = Math.floor(x / side), r = Math.floor(y / side), key = `${c}-${r}`;
+        if (!blocks.has(key)) {
+          const bw = Math.min(BLOCK, pic.m.width * scale - c * BLOCK), bh = Math.min(BLOCK, pic.m.height * scale - r * BLOCK);
+          blocks.set(key, {bw, bh, rgb: Buffer.alloc(bw * bh * 3), left: Math.ceil(bw * k / BLOCK) * Math.ceil(bh * k / BLOCK)});
+        }
+        const b = blocks.get(key);
+        shrink(k, b.rgb, b.bw, (x - c * side) / k, (y - r * side) / k);
+        if (!--b.left) { webp(join(out, 'maps', String(pic.m.id), `map-${scale}-${key}.webp`), b.bw, b.bh, b.rgb); blocks.delete(key); }
       }
       if (!--pic.left) { webp(join(out, 'maps', String(pic.m.id), 'map.webp'), W, pic.m.height * pic.whole, pic.rgb); pic.rgb = null; console.log(`map ${pic.m.id} ${pic.m.name}`); }
       done++; next();
@@ -107,7 +129,9 @@ function work() {
       for (const [x, z, kind] of water.blocks) liquid[z / 8 * (m.width / 8) + x / 8] = kind + 1;
       map = {id: m.id, m, heights, info, water: water.heights, liquid, objects: readObjects(bytes(`maps/${m.id}/objects.bin`))};
     }
-    parentPort.postMessage(draw(map, job));
+    const rgb = draw(map, job);
+    if (job.file) webp(job.file, job.w, job.h, rgb);
+    parentPort.postMessage(rgb);
   });
 
   function draw({m, heights, info, water, liquid, objects: O}, {x: bx, y: by, w, h, s}) {

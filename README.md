@@ -352,8 +352,8 @@ as small labels in a corner of the cell.
 
 - The 2D pictures show only faces that look up. The dungeons' pieces are one-sided, so their ceilings drop out and
   the rooms show; where floors lie one over another, the highest hides the others.
-- Britannia is drawn at 8 pixels a square, the places it leads to at 16, and the maps no way leads to at 4 to 32,
-  within a picture of 1024 or 2048 pixels.
+- Britannia and the places it leads to are drawn at 32 pixels a square, and the maps no way leads to at 2 to 32,
+  within 1024 or 2048 pixels. Drawing them all takes about 20 minutes.
 - Water stands where the game puts it: at the map's level, and around "Water" objects at theirs, which also say
   whether it is water, sludge or lava. Both views draw liquids in flat colours, not with the game's moving pictures.
 - What the game keeps out of sight has four layers in both views, off at first (`u9viewer/hidden.js`): monster

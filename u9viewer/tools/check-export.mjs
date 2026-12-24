@@ -103,7 +103,7 @@ for (const m of man.maps) {
 const pics = J('pictures.json');
 for (const m of man.maps) {
   const q = pics[m.id], files = q ? ['map.webp'] : [];
-  if (q?.detail) for (let y = 0; y * q.block < m.height * q.detail; y++) for (let x = 0; x * q.block < m.width * q.detail; x++) files.push(`map-${x}-${y}.webp`);
+  for (const s of q?.levels || []) for (let y = 0; y * q.block < m.height * s; y++) for (let x = 0; x * q.block < m.width * s; x++) files.push(`map-${s}-${x}-${y}.webp`);
   const lost = files.filter(f => !existsSync(join(dir, `maps/${m.id}/${f}`)));
   check(`map ${m.id}: pictures`, q?.whole > 0 && !lost.length, lost.join());
 }

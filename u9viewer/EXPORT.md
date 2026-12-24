@@ -266,8 +266,8 @@ resolved still appear, with `toObject: null` and whatever is known. The viewer t
 
 The 2D maps (`js/games/u9`) use pictures drawn from this export by `node u9viewer/tools/make-pictures.mjs`; run it
 again after an export. `pictures.json` has an entry a map: `whole`, the pixels a point of `map.webp`, and for maps
-that deserve more, `detail`, the pixels a point of the blocks `map-<column>-<row>.webp`, each `block` pixels a side
-from the north-west corner.
+that deserve more, `levels`, the pixels a point of each closer level, the finest last. A level is in blocks
+`map-<pixels a point>-<column>-<row>.webp`, each `block` pixels a side from the north-west corner.
 
 ## Milestones (viewer side, for context)
 
