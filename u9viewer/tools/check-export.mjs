@@ -12,7 +12,7 @@ const size = p => statSync(join(dir, p)).size;
 const mb = n => (n / 1048576).toFixed(1) + ' MB';
 
 const man = J('manifest.json');
-check('format u9web v1', man.format === 'u9web' && man.version === 1);
+check('format u9web v2', man.format === 'u9web' && man.version === 2);
 for (const f of man.textures.terrain.files) check(`exists ${f}`, existsSync(join(dir, f)));
 const arrays = man.textures.model;
 for (const a of arrays) { for (const f of a.files) check(`exists ${f}`, existsSync(join(dir, f))); check(`modes ${a.size}`, size(a.modes) === a.count, `${size(a.modes)} vs ${a.count}`); }
@@ -59,23 +59,25 @@ for (const m of man.maps) {
     check(`map ${m.id}: terrain layers`, badLayer === 0, `${badLayer}`);
   }
   const ob = readFileSync(join(dir, p + 'objects.bin')), od = new DataView(ob.buffer, ob.byteOffset, ob.byteLength);
-  const oj = J(p + 'objects.json'), n = ob.length / 24;
-  check(`map ${m.id}: objects.bin whole records`, ob.length % 24 === 0);
+  const oj = J(p + 'objects.json'), n = ob.length / 32;
+  check(`map ${m.id}: objects.bin whole records`, ob.length % 32 === 0);
   check(`map ${m.id}: objects count`, oj.length === m.objects, `${oj.length} vs ${m.objects}`);
-  let missingModel = 0, outside = 0, badQ = 0, unsorted = 0, badRef = 0, prev = -1;
+  let missingModel = 0, outside = 0, badQ = 0, unsorted = 0, badRef = 0, badScale = 0, prev = -1;
   for (let i = 0; i < n; i++) {
-    const o = i * 24, x = od.getFloat32(o, true), z = od.getFloat32(o + 8, true);
+    const o = i * 32, x = od.getFloat32(o, true), z = od.getFloat32(o + 8, true);
     const q = [0, 1, 2, 3].map(k => od.getInt16(o + 12 + k * 2, true) / 32767), len = Math.hypot(...q);
     const model = od.getUint16(o + 20, true), idx = od.getUint16(o + 22, true);
     if (!models[model]) missingModel++;
     if (x < -1 || z < -1 || x > m.width + 1 || z > m.height + 1) outside++;
     if (Math.abs(len - 1) > 0.01) badQ++;
     if (model < prev) unsorted++; prev = model;
+    if ([24, 26, 28].some(k => !od.getUint16(o + k, true)) || od.getUint16(o + 30, true)) badScale++;
     if (idx >= oj.length || !oj[idx].drawn) badRef++;
   }
   check(`map ${m.id}: drawn objects have models`, missingModel === 0, `${missingModel}`);
   check(`map ${m.id}: objects inside the map`, outside === 0, `${outside}`);
   check(`map ${m.id}: unit quaternions`, badQ === 0, `${badQ}`);
+  check(`map ${m.id}: scales above zero`, badScale === 0, `${badScale}`);
   check(`map ${m.id}: grouped by model`, unsorted === 0, `${unsorted}`);
   check(`map ${m.id}: index into objects.json`, badRef === 0, `${badRef}`);
   const lj = J(p + 'links.json');

@@ -52,7 +52,7 @@ data/
 ```
 
 Little-endian throughout. `.bin` files have no header; their layouts are described in `manifest.json` / below,
-and `manifest.json` carries `"format": "u9web", "version": 1`.
+and `manifest.json` carries `"format": "u9web", "version": 2`.
 
 ## Coordinates
 
@@ -71,7 +71,7 @@ Rotations are the stored quaternions, normalised, converted to world axes by the
 
 ```json
 {
-  "format": "u9web", "version": 1,
+  "format": "u9web", "version": 2,
   "textures": {
     "terrain": {"size": 128, "files": ["textures/terrain-0.png", "..."], "count": 412},
     "model": [{"size": 64, "files": ["textures/model64-0.png"], "count": 230, "modes": "textures/model64.modes"}]
@@ -115,6 +115,8 @@ with each **point re-coded for the viewer** (still one u32):
 - bits 0-11: height, as `TerrainPoint.Height`;
 - bit 12: hole;
 - bits 13-14: rotation, as `TerrainPoint.Rotation`;
+- bit 15: the diagonal that splits the quad in two triangles: set, south-east to north-west; clear, south-west to
+  north-east (u9.exe 0x573800);
 - bits 16-31: terrain layer (index into the terrain array), 0xFFFF when the (texture, frame) pair is missing.
 
 The viewer builds each tile's 17 x 17 vertices from its chunk plus the first column and row of the tiles east and
@@ -164,17 +166,21 @@ say which in `models.json` under `"colour"`.)
 Every drawn object of `fixed.N` and `nonfixed.N`, **grouped by model** (all objects of one model together, models
 in ascending order), so the viewer can upload one instance buffer and draw each model's run in one call.
 
-`objects.bin`, 24 bytes an object:
+`objects.bin`, 32 bytes an object:
 
 ```
 f32 x 3   position (world)
 i16 x 4   rotation quaternion (world axes) x 32767
 u16       model (sappear.flx record: the nonfixed override, else the type's default)
 u16       object index in objects.json
+u16 x 3   scale (the model's own world axes x, y up, z; applied before the rotation), percent: 100 is the model's size
+u16       0
 ```
 
+The scale is the object's Scale and Scale X / Y / Z properties as the game reads them (`ObjectMap.ScaleOf`).
+
 Left out of `objects.bin` (but still in `objects.json`, with `"drawn": false`): objects whose type has no model
-or whose model has no drawable faces, and invisible helper types (trigger zones such as type 1111, arrival markers
+or whose model has no drawable faces, objects the game makes see-through past seeing (`ObjectMap.IsUnseen`), and invisible helper types (trigger zones such as type 1111, arrival markers
 such as type 1134). The viewer shows those as markers when asked.
 
 `objects.json`: one entry per object, in a stable order (fixed first, then nonfixed, each in file order):
@@ -237,7 +243,7 @@ Where the editor's output differs from or adds to the text above:
   has flag bit 3 (blocking walls).
 - **objects.json** also has `model`, `flags`, `usecode` and `weight`. **links.json** also has `trigger` (the
   TRIGGERS.FLX slot) and `toLink`.
-- **Terrain points:** bit 15 of the game's point is dropped (its meaning is unknown).
+- **Version 2:** bit 15 of the terrain points (the diagonal) and the objects' scale were added.
 - **Size report** (Debug build, this machine): Britannia alone 73 MB in 8 s, of which model textures at 128 px are
   37 MB, `models.bin` 15 MB, `terrain.bin` 5.5 MB, `objects.json` 5.1 MB. Every map: 180 MB in 14 s (model
   textures 58 MB, `models.bin` 25 MB). `--texture-max 64` is the obvious first saving.

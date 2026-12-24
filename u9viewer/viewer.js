@@ -6,6 +6,7 @@
 // a right-handed space, so the picture is not mirrored.
 
 const DATA = new URL('data/', import.meta.url);
+const OBJECT_BYTES = 32;   // a record of objects.bin (EXPORT.md)
 const $ = s => document.querySelector(s);
 const status = t => { $('#status').textContent = t; };
 const canvas = $('#gl'), gl = canvas.getContext('webgl2', {antialias: true});
@@ -105,15 +106,22 @@ vec3 shade(vec3 base, vec3 n, float dist, float fogEnd) {
   return mix(c, uFogColor, fog);
 }`;
 const terrainProg = program(COMMON + `
-in vec2 aGrid; in float aSkirt; in vec3 iTile;   // grid position in points; 1 on the skirt; tile origin x, row and grid step
-uniform usampler2D uHeight; uniform ivec2 uSize;
+in vec2 aGrid; in float aCorner; in vec3 iTile;   // grid position in points; see below; tile origin x, row and grid step
+uniform usampler2D uHeight, uInfo; uniform ivec2 uSize;
+// aCorner 0-5: aGrid is a quad's south-west point and this is a corner of its two triangles, which join
+// south-east to north-west when the point's bit 15 is set and south-west to north-east when it is clear, as the
+// game's do. 6 and 7: a point of the edge, and its copy at the skirt's foot.
+const ivec2 SPLIT[12] = ivec2[12](ivec2(0, 0), ivec2(0, 1), ivec2(1, 1), ivec2(0, 0), ivec2(1, 1), ivec2(1, 0),
+                                  ivec2(0, 0), ivec2(0, 1), ivec2(1, 0), ivec2(1, 0), ivec2(0, 1), ivec2(1, 1));
 out vec3 vWorld; out vec3 vNormal; out float vDist;
 float H(int x, int z) { return float(texelFetch(uHeight, ivec2(clamp(x, 0, uSize.x - 1), clamp(z, 0, uSize.y - 1)), 0).r) / 32.0; }
 void main() {
   int x = int(iTile.x + aGrid.x), z = int(iTile.y + aGrid.y), s = int(iTile.z);
+  int k = int(aCorner);
+  if (k < 6) { uint p = texelFetch(uInfo, clamp(ivec2(x, z), ivec2(0), uSize - 1), 0).r; ivec2 o = SPLIT[(p & 0x8000u) != 0u ? k + 6 : k] * s; x += o.x; z += o.y; }
   float h = H(x, z);
   vNormal = vec3(H(x - s, z) - H(x + s, z), 2.0 * float(s), H(x, z - s) - H(x, z + s));
-  vWorld = vec3(float(x), h - aSkirt * 2.0, float(z));
+  vWorld = vec3(float(x), h - (k == 7 ? 2.0 : 0.0), float(z));
   vDist = distance(vWorld, uEye);
   gl_Position = uViewProj * vec4(gpu(vWorld), 1.0);
 }`, LIGHT + `
@@ -136,12 +144,12 @@ void main() {
 
 const modelProg = program(COMMON + `
 in vec3 aPos; in vec4 aNorm; in vec2 aUV; in uint aTex; in uint aCol;
-in vec3 iPos; in vec4 iQuat;
+in vec3 iPos; in vec4 iQuat; in vec3 iScale;
 out vec3 vNormal; out vec2 vUV; flat out uint vTex; flat out uint vCol; out float vDist;
 vec3 rot(vec4 q, vec3 v) { return v + 2.0 * cross(q.xyz, cross(q.xyz, v) + q.w * v); }
 void main() {
-  vec3 w = iPos + rot(iQuat, aPos);
-  vNormal = rot(iQuat, aNorm.xyz); vUV = aUV; vTex = aTex; vCol = aCol;
+  vec3 w = iPos + rot(iQuat, aPos * iScale);
+  vNormal = rot(iQuat, aNorm.xyz / iScale); vUV = aUV; vTex = aTex; vCol = aCol;
   vDist = distance(w, uEye);
   gl_Position = uViewProj * vec4(gpu(w), 1.0);
 }`, LIGHT + `
@@ -175,20 +183,18 @@ void main() { frag = vec4(mix(vec3(0.12, 0.25, 0.45), uFogColor, clamp((vDist - 
 
 // ---------- terrain grids: one template per step (1, 2, 4, 8 points), with a skirt round the edge ----------
 const grids = [1, 2, 4, 8].map(step => {
-  const n = 16 / step, verts = [], idx = [], at = (gx, gy, skirt) => { verts.push(gx * step, gy * step, skirt); return verts.length / 3 - 1; };
-  const id = [];
-  for (let y = 0; y <= n; y++) for (let x = 0; x <= n; x++) id[y * (n + 1) + x] = at(x, y, 0);
-  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) { const a = id[y * (n + 1) + x], b = a + 1, c = a + n + 1, d = c + 1; idx.push(a, c, b, b, c, d); }
+  const n = 16 / step, verts = [], idx = [], at = (gx, gy, corner) => { verts.push(gx * step, gy * step, corner); return verts.length / 3 - 1; };
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) for (let k = 0; k < 6; k++) idx.push(at(x, y, k));   // the shader picks the split
   const edge = [];   // the border, walked round, with a dropped copy
   for (let x = 0; x < n; x++) edge.push([x, 0]); for (let y = 0; y < n; y++) edge.push([n, y]);
   for (let x = n; x > 0; x--) edge.push([x, n]); for (let y = n; y > 0; y--) edge.push([0, y]);
-  const ring = edge.map(([x, y]) => [id[y * (n + 1) + x], at(x, y, 1)]);
+  const ring = edge.map(([x, y]) => [at(x, y, 6), at(x, y, 7)]);
   for (let i = 0; i < ring.length; i++) { const [a, a2] = ring[i], [b, b2] = ring[(i + 1) % ring.length]; idx.push(a, b, a2, b, b2, a2); }
   const vao = gl.createVertexArray(); gl.bindVertexArray(vao);
   const vb = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, vb); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(verts), gl.STATIC_DRAW);
-  const aGrid = gl.getAttribLocation(terrainProg.p, 'aGrid'), aSkirt = gl.getAttribLocation(terrainProg.p, 'aSkirt');
+  const aGrid = gl.getAttribLocation(terrainProg.p, 'aGrid'), aCorner = gl.getAttribLocation(terrainProg.p, 'aCorner');
   gl.enableVertexAttribArray(aGrid); gl.vertexAttribPointer(aGrid, 2, gl.FLOAT, false, 12, 0);
-  gl.enableVertexAttribArray(aSkirt); gl.vertexAttribPointer(aSkirt, 1, gl.FLOAT, false, 12, 8);
+  gl.enableVertexAttribArray(aCorner); gl.vertexAttribPointer(aCorner, 1, gl.FLOAT, false, 12, 8);
   const ib = gl.createBuffer(); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(idx), gl.STATIC_DRAW);
   const inst = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, inst);
   const iTile = gl.getAttribLocation(terrainProg.p, 'iTile');
@@ -233,6 +239,7 @@ async function loadModels() {
   const inst = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, inst);
   gl.enableVertexAttribArray(A('iPos')); gl.vertexAttribDivisor(A('iPos'), 1);
   gl.enableVertexAttribArray(A('iQuat')); gl.vertexAttribDivisor(A('iQuat'), 1);
+  gl.enableVertexAttribArray(A('iScale')); gl.vertexAttribDivisor(A('iScale'), 1);
   gl.bindVertexArray(null);
   // model textures: one array per size; modes as a R8UI texture, a row per array
   const arrays = S.manifest.textures.model, tex = [];
@@ -271,12 +278,15 @@ async function loadMap(id, place) {
   }
   const map = S.map = {id, m, W, H, heights, info, tiles, hTex: tex(gl.R16UI, gl.RED_INTEGER, heights), iTex: tex(gl.R32UI, gl.RED_INTEGER, info), objects: null, objJson: null, links: null};
   // objects: grouped by model
-  const ob = await fetchBin(`maps/${id}/objects.bin`), dv = new DataView(ob), n = ob.byteLength / 24;
-  map.objects = {n, pos: new Float32Array(n * 3), quat: new Float32Array(n * 4), model: new Uint16Array(n), idx: new Uint16Array(n)};
+  const ob = await fetchBin(`maps/${id}/objects.bin`), dv = new DataView(ob), n = ob.byteLength / OBJECT_BYTES;
+  map.objects = {n, pos: new Float32Array(n * 3), quat: new Float32Array(n * 4), scale: new Float32Array(n * 3), size: new Float32Array(n), model: new Uint16Array(n), idx: new Uint16Array(n)};
   for (let i = 0; i < n; i++) {
-    for (let k = 0; k < 3; k++) map.objects.pos[i * 3 + k] = dv.getFloat32(i * 24 + k * 4, true);
-    for (let k = 0; k < 4; k++) map.objects.quat[i * 4 + k] = dv.getInt16(i * 24 + 12 + k * 2, true) / 32767;
-    map.objects.model[i] = dv.getUint16(i * 24 + 20, true); map.objects.idx[i] = dv.getUint16(i * 24 + 22, true);
+    const at = i * OBJECT_BYTES;
+    for (let k = 0; k < 3; k++) map.objects.pos[i * 3 + k] = dv.getFloat32(at + k * 4, true);
+    for (let k = 0; k < 4; k++) map.objects.quat[i * 4 + k] = dv.getInt16(at + 12 + k * 2, true) / 32767;
+    map.objects.model[i] = dv.getUint16(at + 20, true); map.objects.idx[i] = dv.getUint16(at + 22, true);
+    for (let k = 0; k < 3; k++) map.objects.scale[i * 3 + k] = dv.getUint16(at + 24 + k * 2, true) / 100;
+    map.objects.size[i] = Math.max(...map.objects.scale.subarray(i * 3, i * 3 + 3));   // for culling
   }
   map.links = await fetchJson(`maps/${id}/links.json`);
   fetchJson(`maps/${id}/objects.json`).then(j => { if (S.map === map) map.objJson = j; });
@@ -339,8 +349,9 @@ function frame() {
       const md = M.models[O.model[i]]; if (!md) continue;
       const x = O.pos[i * 3], y = O.pos[i * 3 + 1], z = O.pos[i * 3 + 2];
       const d = Math.hypot(x - c.x, y - c.y, z - c.z);
-      if (d > S.dist + md.radius) continue;
-      if (!sphereIn(pl, x, y, -z, md.radius + 0.5)) continue;
+      const r = md.radius * O.size[i];
+      if (d > S.dist + r) continue;
+      if (!sphereIn(pl, x, y, -z, r + 0.5)) continue;
       let lod = 0;
       while (lod < md.lods.length - 1 && md.dist[lod] != null && d > md.dist[lod]) lod++;
       const key = O.model[i] * 8 + lod;
@@ -348,24 +359,25 @@ function frame() {
       byKey.get(key).push(i);
     }
     for (const [key, list] of byKey) {
-      if (n + list.length > data.length / 7) break;
+      if (n + list.length > data.length / 10) break;
       runs.push([key, n, list.length]);
-      for (const i of list) { data.set(O.pos.subarray(i * 3, i * 3 + 3), n * 7); data.set(O.quat.subarray(i * 4, i * 4 + 4), n * 7 + 3); n++; }
+      for (const i of list) { data.set(O.pos.subarray(i * 3, i * 3 + 3), n * 10); data.set(O.quat.subarray(i * 4, i * 4 + 4), n * 10 + 3); data.set(O.scale.subarray(i * 3, i * 3 + 3), n * 10 + 7); n++; }
     }
     objsDrawn = n;
     common(modelProg);
     gl.bindVertexArray(M.vao);
-    gl.bindBuffer(gl.ARRAY_BUFFER, M.inst); gl.bufferData(gl.ARRAY_BUFFER, data.subarray(0, n * 7), gl.STREAM_DRAW);
+    gl.bindBuffer(gl.ARRAY_BUFFER, M.inst); gl.bufferData(gl.ARRAY_BUFFER, data.subarray(0, n * 10), gl.STREAM_DRAW);
     for (let i = 0; i < 8; i++) { gl.activeTexture(gl.TEXTURE3 + i); gl.bindTexture(gl.TEXTURE_2D_ARRAY, M.tex[Math.min(i, M.tex.length - 1)]); gl.uniform1i(modelProg.u['uT' + i], 3 + i); }
     gl.activeTexture(gl.TEXTURE11); gl.bindTexture(gl.TEXTURE_2D, M.modeTex); gl.uniform1i(modelProg.u.uModes, 11);
     gl.uniform1iv(modelProg.u.uFirst, new Int32Array([...M.first, 0, 0, 0, 0, 0, 0, 0, 0].slice(0, 8))); gl.uniform1i(modelProg.u.uMaxLayers, MAX_LAYERS);
-    const iPos = gl.getAttribLocation(modelProg.p, 'iPos'), iQuat = gl.getAttribLocation(modelProg.p, 'iQuat');
+    const iPos = gl.getAttribLocation(modelProg.p, 'iPos'), iQuat = gl.getAttribLocation(modelProg.p, 'iQuat'), iScale = gl.getAttribLocation(modelProg.p, 'iScale');
     const drawRuns = blendedOnly => {
       for (const [key, start, count] of runs) {
         const md = M.models[key >> 3], l = md.lods[key & 7];
         if (blendedOnly && !l.blended) continue;
-        gl.vertexAttribPointer(iPos, 3, gl.FLOAT, false, 28, start * 28);
-        gl.vertexAttribPointer(iQuat, 4, gl.FLOAT, false, 28, start * 28 + 12);
+        gl.vertexAttribPointer(iPos, 3, gl.FLOAT, false, 40, start * 40);
+        gl.vertexAttribPointer(iQuat, 4, gl.FLOAT, false, 40, start * 40 + 12);
+        gl.vertexAttribPointer(iScale, 3, gl.FLOAT, false, 40, start * 40 + 28);
         gl.drawElementsInstanced(gl.TRIANGLES, l.indexCount, gl.UNSIGNED_INT, l.firstIndex * 4, count);
       }
     };
