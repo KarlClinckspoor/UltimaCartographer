@@ -46,7 +46,9 @@ block ES modules over `file://`.)
 | `img/hero.png` | The Hero's journey's marker, the game's own picture of the player (`tools/make-hero.mjs`) |
 | `data/uw1/names.json`, `data/uw2/names.json` | Item and people names from the games' strings (`tools/extract-uw-names.mjs`), for the Hero's journey; `data/u8/names.json` is the same for Ultima VIII, by `u8edit --export-names` |
 | `uwviewer/` | The Underworld levels in 3D (WebGL2), from the same export; open `/uwviewer/` |
-| `u9viewer/` | Ultima IX in 3D, from the U9 editor's export (`u9viewer/data`); open `/u9viewer/` |
+| `js/games/u9/index.js` | Ultima IX top down: Britannia, the 28 places its ways lead to, and the maps the game left over, with the ways between them as links |
+| `u9viewer/` | Ultima IX in 3D, from the U9 editor's export (`u9viewer/data`, see `u9viewer/EXPORT.md`); open `/u9viewer/` |
+| `u9viewer/data/maps/*/*.webp`, `u9viewer/data/pictures.json` | The 2D maps' pictures, drawn from the same export by `u9viewer/tools/make-pictures.mjs` |
 | `js/games/u6/`, `js/games/se/`, `js/games/md/` | Each game's tables for the engine (level names, entrances, readable objects) |
 | `js/games/rov1/index.js` | Ultima: Runes of Virtue (Game Boy): Britannia's four overworld areas joined into one map, and every area of the three area sets, with people, their talk, monsters (named, with their hit points and what they do), warps and triggers |
 | `data/rov1/` | Extracted from the ROM by `tools/extract-rov1.mjs`: areas, talk and the font as JSON, metatiles, sprites and the font as PNGs |
@@ -111,12 +113,13 @@ and takes the area names from rov1_decompiled's `areas.csv`; without that checko
     node tests/u5-data.test.mjs
     node tests/u6-data.test.mjs
     node tests/u7-data.test.mjs
+    node --test tests/u9-data.test.mjs
     node tests/rov1-data.test.mjs
     node tests/rov2-data.test.mjs
     node tests/drash-maze.test.mjs  Mt. Drash's generator against mazes dumped from VICE and its C port
     node tests/runes.test.mjs       every runic character has a glyph in its game's font
     node --test tests/journey.test.mjs  the Hero's journey: reading logs, undone play, levels, names
-    node --test tests/              all of them, and the ones below
+    node --test tests/*.test.mjs   all of them, and the ones below
 
 `tests/exports.test.mjs` runs the three export checkers (U8, Underworld, U9; the U8 one may fail only
 on what docs/u8-export.md lists), `tests/u7si-regions.test.mjs` checks what In Wis says on known squares
@@ -338,6 +341,21 @@ as small labels in a corner of the cell.
   (light.json), animated textures, the ceiling only from below, and hidden objects, traps and triggers on
   request. Click for what is there; teleports can be followed. The URL is
   `#<game>/<level>/<x>,<z>[,<y>,<yaw>,<pitch>]` in tiles.
+
+## Ultima IX notes
+
+- Exported by the U9 editor (`../u9`), then drawn from above by a script here (it needs ImageMagick for WebP):
+
+      u9 export-web <gamedata> u9viewer/data
+      node u9viewer/tools/make-pictures.mjs
+      node u9viewer/tools/check-export.mjs
+
+- The 2D pictures show only faces that look up. The dungeons' pieces are one-sided, so their ceilings drop out and
+  the rooms show; where floors lie one over another, the highest hides the others.
+- Britannia is drawn at 8 pixels a square, the places it leads to at 16, and the maps no way leads to at 4 to 32,
+  within a picture of 1024 or 2048 pixels.
+- Water stands where the game puts it: at the map's level, and around "Water" objects at theirs, which also say
+  whether it is water, sludge or lava. Both views draw liquids in flat colours, not with the game's moving pictures.
 
 ## Credits
 

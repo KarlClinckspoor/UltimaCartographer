@@ -46,13 +46,15 @@ data/
   textures/model<S>-<k>.png     model texture layers of side S (32, 64, 128...), stacked vertically, at most 64 a file
   models.bin, models.json       every model any exported map uses, all LODs
   maps/<N>/terrain.bin          the map's terrain
+  maps/<N>/water.bin            the water around its "Water" objects
   maps/<N>/objects.bin          its objects, grouped by model
   maps/<N>/objects.json         what the viewer shows when an object is clicked
   maps/<N>/links.json           its map changes
+  maps/<N>/map*.webp            its picture from above, and pictures.json: not the editor's, see "Pictures"
 ```
 
 Little-endian throughout. `.bin` files have no header; their layouts are described in `manifest.json` / below,
-and `manifest.json` carries `"format": "u9web", "version": 2`.
+and `manifest.json` carries `"format": "u9web", "version": 3`.
 
 ## Coordinates
 
@@ -71,19 +73,27 @@ Rotations are the stored quaternions, normalised, converted to world axes by the
 
 ```json
 {
-  "format": "u9web", "version": 2,
+  "format": "u9web", "version": 3,
   "textures": {
     "terrain": {"size": 128, "files": ["textures/terrain-0.png", "..."], "count": 412},
     "model": [{"size": 64, "files": ["textures/model64-0.png"], "count": 230, "modes": "textures/model64.modes"}]
   },
   "maps": [
     {"id": 9, "name": "Britannia", "width": 1024, "height": 1024, "tilesX": 64, "tilesY": 64,
-     "waterHeight": 123.5, "waveAmplitude": 2.0, "objects": 41234, "links": 57}
+     "waterHeight": 123.5, "waveAmplitude": 2.0, "underground": false, "wraps": true, "reached": true,
+     "fogs": [{"x": 704.2, "row": 150.4, "height": 711, "colour": [128, 128, 128], "range": 50, "strength": 45}],
+     "objects": 41234, "links": 57}
   ]
 }
 ```
 
 `name` is the header's name field (trimmed); `waterHeight` is `TerrainMap.WaterHeight` (point-height scale).
+
+- `underground`: the terrain header's flags have bit 0 and not bit 1. The game then has no sky and its haze is black.
+- `wraps`: bit 1 of the flags. Walking off an edge comes back at the opposite one, and the view goes on past it.
+- `reached`: ways (links.json) lead here from Britannia, map 9, directly or through other maps.
+- `fogs`: objects of type 5269 that are on when the game starts. Within `range` (world units) the haze takes their
+  `colour` and thickens, by (cos(pi x distance / range) + 1) / 2 x `strength` percent (u9.exe 0x5B97E0).
 
 ## Textures
 
@@ -121,6 +131,21 @@ with each **point re-coded for the viewer** (still one u32):
 
 The viewer builds each tile's 17 x 17 vertices from its chunk plus the first column and row of the tiles east and
 north, computes normals, and keeps an AABB per tile for culling.
+
+## water.bin (per map)
+
+The blocks of 8 x 8 points whose water some "Water" object (usecode 3030) changes, as `LocalWater` works them out
+(u9.exe 0x570480); empty when a map has none. 136 bytes a block:
+
+```
+u16 x 2   block x, block row (point / 8)
+u16       liquid: 0 and 3 water, 1 sludge, 2 lava
+u16       1 if the block's water is always drawn
+i16 x 64  the water's height at each point, row by row, in object units (world y x 128)
+```
+
+Everywhere else the water is at the map's `waterHeight`. A block's water shows when some of its ground (its 9 x 9
+points) is below it, or when it is marked always drawn; `data.js` does this for the viewer and the pictures.
 
 ## models.bin / models.json
 
@@ -166,7 +191,7 @@ say which in `models.json` under `"colour"`.)
 Every drawn object of `fixed.N` and `nonfixed.N`, **grouped by model** (all objects of one model together, models
 in ascending order), so the viewer can upload one instance buffer and draw each model's run in one call.
 
-`objects.bin`, 32 bytes an object:
+`objects.bin`, 36 bytes an object:
 
 ```
 f32 x 3   position (world)
@@ -174,14 +199,18 @@ i16 x 4   rotation quaternion (world axes) x 32767
 u16       model (sappear.flx record: the nonfixed override, else the type's default)
 u16       object index in objects.json
 u16 x 3   scale (the model's own world axes x, y up, z; applied before the rotation), percent: 100 is the model's size
-u16       0
+u16       tint: 5 bits a channel (red in bits 10-14, green 5-9, blue 0-4), multiplies the model's colours; 0 for none
+u8        opacity, 2 to 255 (`ObjectMap.OpacityOf`)
+u8 x 3    0
 ```
 
 The scale is the object's Scale and Scale X / Y / Z properties as the game reads them (`ObjectMap.ScaleOf`).
 
 Left out of `objects.bin` (but still in `objects.json`, with `"drawn": false`): objects whose type has no model
-or whose model has no drawable faces, objects the game makes see-through past seeing (`ObjectMap.IsUnseen`), and invisible helper types (trigger zones such as type 1111, arrival markers
-such as type 1134). The viewer shows those as markers when asked.
+or whose model has no drawable faces, invisible helper types (trigger zones such as type 1111, arrival markers
+such as type 1134; the viewer shows those as markers when asked), and what the game itself does not show at the start
+(`ObjectMap.IsUnseen`): objects with flag 0x40000 (zones, "Water" and generator markers, and things a script brings in
+later; u9.exe 0x4CBA30), objects as good as fully see-through, and light sources, which hide themselves (0x659CF0).
 
 `objects.json`: one entry per object, in a stable order (fixed first, then nonfixed, each in file order):
 
@@ -214,6 +243,13 @@ resolved still appear, with `toObject: null` and whatever is known. The viewer t
 - Re-exporting gives identical bytes.
 - A size report for Britannia (map 9) alone, then for every map.
 
+## Pictures (tools/make-pictures.mjs)
+
+The 2D maps (`js/games/u9`) use pictures drawn from this export by `node u9viewer/tools/make-pictures.mjs`; run it
+again after an export. `pictures.json` has an entry a map: `whole`, the pixels a point of `map.webp`, and for maps
+that deserve more, `detail`, the pixels a point of the blocks `map-<column>-<row>.webp`, each `block` pixels a side
+from the north-west corner.
+
 ## Milestones (viewer side, for context)
 
 1. Terrain only (`--no-models`): tiles, culling, fly camera, top-down mode.
@@ -240,10 +276,13 @@ Where the editor's output differs from or adds to the text above:
   Arrays seen: 8, 16, 32, 64, 128.
 - **Modes:** 0 opaque, 1 alpha-tested (ARGB1555, or RGB565 with magenta-keyed pixels), 2 blended (8-bit intensity).
 - **Not drawn:** types 1111 and 1134, the placeholder type 8191, objects with no model, and models whose every face
-  has flag bit 3 (blocking walls).
+  has flag bit 3 (blocking walls),
+  and since version 3 whatever `ObjectMap.IsUnseen` names.
 - **objects.json** also has `model`, `flags`, `usecode` and `weight`. **links.json** also has `trigger` (the
   TRIGGERS.FLX slot) and `toLink`.
 - **Version 2:** bit 15 of the terrain points (the diagonal) and the objects' scale were added.
+- **Version 3:** `water.bin`, the objects' tint and opacity, and the manifest's `underground`, `wraps`, `reached` and
+  `fogs` were added.
 - **Size report** (Debug build, this machine): Britannia alone 73 MB in 8 s, of which model textures at 128 px are
   37 MB, `models.bin` 15 MB, `terrain.bin` 5.5 MB, `objects.json` 5.1 MB. Every map: 180 MB in 14 s (model
   textures 58 MB, `models.bin` 25 MB). `--texture-max 64` is the obvious first saving.

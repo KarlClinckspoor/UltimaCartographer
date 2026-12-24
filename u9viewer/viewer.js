@@ -5,8 +5,9 @@
 // World space is the editor's: x east, y up, z north (row), one unit a terrain point. The GPU gets (x, y, -z),
 // a right-handed space, so the picture is not mirrored.
 
+import {pointAt, readTerrain, readObjects, waterOf} from './data.js';
+
 const DATA = new URL('data/', import.meta.url);
-const OBJECT_BYTES = 32;   // a record of objects.bin (EXPORT.md)
 const $ = s => document.querySelector(s);
 const status = t => { $('#status').textContent = t; };
 const canvas = $('#gl'), gl = canvas.getContext('webgl2', {antialias: true});
@@ -96,6 +97,10 @@ async function textureArray(size, count, files, first = 0, depth = count) {
 const COMMON = `
 uniform mat4 uViewProj; uniform vec3 uEye; uniform float uFogEnd;
 vec3 gpu(vec3 w) { return vec3(w.x, w.y, -w.z); }`;
+// a point of the map's textures: maps that wrap go on at the opposite edge, others stop at it
+const POINT = `
+uniform ivec2 uSize; uniform bool uWraps;
+ivec2 point(ivec2 p) { return uWraps ? (p + uSize * 2) % uSize : clamp(p, ivec2(0), uSize - 1); }`;
 const LIGHT = `
 uniform vec3 uFogColor;
 vec3 shade(vec3 base, vec3 n, float dist, float fogEnd) {
@@ -105,32 +110,32 @@ vec3 shade(vec3 base, vec3 n, float dist, float fogEnd) {
   float fog = clamp((dist - fogEnd * 0.6) / (fogEnd * 0.4), 0.0, 1.0);
   return mix(c, uFogColor, fog);
 }`;
-const terrainProg = program(COMMON + `
+const terrainProg = program(COMMON + POINT + `
 in vec2 aGrid; in float aCorner; in vec3 iTile;   // grid position in points; see below; tile origin x, row and grid step
-uniform usampler2D uHeight, uInfo; uniform ivec2 uSize;
+uniform usampler2D uHeight, uInfo;
 // aCorner 0-5: aGrid is a quad's south-west point and this is a corner of its two triangles, which join
 // south-east to north-west when the point's bit 15 is set and south-west to north-east when it is clear, as the
 // game's do. 6 and 7: a point of the edge, and its copy at the skirt's foot.
 const ivec2 SPLIT[12] = ivec2[12](ivec2(0, 0), ivec2(0, 1), ivec2(1, 1), ivec2(0, 0), ivec2(1, 1), ivec2(1, 0),
                                   ivec2(0, 0), ivec2(0, 1), ivec2(1, 0), ivec2(1, 0), ivec2(0, 1), ivec2(1, 1));
 out vec3 vWorld; out vec3 vNormal; out float vDist;
-float H(int x, int z) { return float(texelFetch(uHeight, ivec2(clamp(x, 0, uSize.x - 1), clamp(z, 0, uSize.y - 1)), 0).r) / 32.0; }
+float H(int x, int z) { return float(texelFetch(uHeight, point(ivec2(x, z)), 0).r) / 32.0; }
 void main() {
   int x = int(iTile.x + aGrid.x), z = int(iTile.y + aGrid.y), s = int(iTile.z);
   int k = int(aCorner);
-  if (k < 6) { uint p = texelFetch(uInfo, clamp(ivec2(x, z), ivec2(0), uSize - 1), 0).r; ivec2 o = SPLIT[(p & 0x8000u) != 0u ? k + 6 : k] * s; x += o.x; z += o.y; }
+  if (k < 6) { uint p = texelFetch(uInfo, point(ivec2(x, z)), 0).r; ivec2 o = SPLIT[(p & 0x8000u) != 0u ? k + 6 : k] * s; x += o.x; z += o.y; }
   float h = H(x, z);
   vNormal = vec3(H(x - s, z) - H(x + s, z), 2.0 * float(s), H(x, z - s) - H(x, z + s));
   vWorld = vec3(float(x), h - (k == 7 ? 2.0 : 0.0), float(z));
   vDist = distance(vWorld, uEye);
   gl_Position = uViewProj * vec4(gpu(vWorld), 1.0);
-}`, LIGHT + `
+}`, LIGHT + POINT + `
 in vec3 vWorld; in vec3 vNormal; in float vDist;
-uniform usampler2D uInfo; uniform sampler2DArray uTex; uniform ivec2 uSize; uniform float uFogEnd;
+uniform usampler2D uInfo; uniform sampler2DArray uTex; uniform float uFogEnd;
 out vec4 frag;
 void main() {
   ivec2 q = ivec2(floor(vWorld.x), floor(vWorld.z));
-  uint info = texelFetch(uInfo, clamp(q, ivec2(0), uSize - 1), 0).r;
+  uint info = texelFetch(uInfo, point(q), 0).r;
   if ((info & 0x1000u) != 0u) discard;   // hole
   uint layer = info >> 16; uint rot = (info >> 13) & 3u;
   vec2 f = fract(vWorld.xz);   // u east, v north
@@ -144,16 +149,16 @@ void main() {
 
 const modelProg = program(COMMON + `
 in vec3 aPos; in vec4 aNorm; in vec2 aUV; in uint aTex; in uint aCol;
-in vec3 iPos; in vec4 iQuat; in vec3 iScale;
-out vec3 vNormal; out vec2 vUV; flat out uint vTex; flat out uint vCol; out float vDist;
+in vec3 iPos; in vec4 iQuat; in vec3 iScale; in vec4 iTint;   // iTint: colour the model is multiplied by, and opacity
+out vec3 vNormal; out vec2 vUV; flat out vec4 vTint; flat out uint vTex; flat out uint vCol; out float vDist;
 vec3 rot(vec4 q, vec3 v) { return v + 2.0 * cross(q.xyz, cross(q.xyz, v) + q.w * v); }
 void main() {
   vec3 w = iPos + rot(iQuat, aPos * iScale);
-  vNormal = rot(iQuat, aNorm.xyz / iScale); vUV = aUV; vTex = aTex; vCol = aCol;
+  vNormal = rot(iQuat, aNorm.xyz / iScale); vUV = aUV; vTint = iTint; vTex = aTex; vCol = aCol;
   vDist = distance(w, uEye);
   gl_Position = uViewProj * vec4(gpu(w), 1.0);
 }`, LIGHT + `
-in vec3 vNormal; in vec2 vUV; flat in uint vTex; flat in uint vCol; in float vDist;
+in vec3 vNormal; in vec2 vUV; flat in vec4 vTint; flat in uint vTex; flat in uint vCol; in float vDist;
 uniform sampler2DArray uT0, uT1, uT2, uT3, uT4, uT5, uT6, uT7; uniform usampler2D uModes; uniform int uPass; uniform float uFogEnd;
 uniform int uFirst[8]; uniform int uMaxLayers;   // the first sampler of each exported array; layers per sampler
 out vec4 frag;
@@ -171,15 +176,22 @@ void main() {
       : si == 3 ? textureGrad(uT3, t, dx, dy) : si == 4 ? textureGrad(uT4, t, dx, dy) : si == 5 ? textureGrad(uT5, t, dx, dy)
       : si == 6 ? textureGrad(uT6, t, dx, dy) : textureGrad(uT7, t, dx, dy);
   }
-  if (uPass == 0) { if (mode == 2u || (mode == 1u && c.a < 0.5)) discard; frag = vec4(shade(c.rgb, gl_FrontFacing ? vNormal : -vNormal, vDist, uFogEnd), 1.0); }
-  else { if (mode != 2u) discard; frag = vec4(c.rgb * c.a, c.a); }
+  c.rgb *= vTint.rgb;
+  // pass 0: solid faces; 1: glows and smoke; 2: the solid faces of see-through objects
+  if (uPass == 1) { if (mode != 2u) discard; c.a *= vTint.a; frag = vec4(c.rgb * c.a, c.a); }
+  else {
+    if (mode == 2u || (mode == 1u && c.a < 0.5)) discard;
+    float a = uPass == 2 ? vTint.a : 1.0;
+    frag = vec4(shade(c.rgb, gl_FrontFacing ? vNormal : -vNormal, vDist, uFogEnd) * a, a);
+  }
 }`);
 
-const waterProg = program(COMMON + `
-in vec2 aPos; uniform vec2 uSize2; uniform float uY; out float vDist;
-void main() { vec3 w = vec3(aPos * uSize2, uY); w = vec3(w.x, uY, aPos.y * uSize2.y); vDist = distance(w, uEye); gl_Position = uViewProj * vec4(gpu(w), 1.0); }`, LIGHT + `
-in float vDist; uniform float uFogEnd; out vec4 frag;
-void main() { frag = vec4(mix(vec3(0.12, 0.25, 0.45), uFogColor, clamp((vDist - uFogEnd * 0.6) / (uFogEnd * 0.4), 0.0, 1.0)), 0.6); }`);
+// water: blocks of 8 x 8 points at the heights of uWater; the third number of iBlock is the liquid
+const waterProg = program(COMMON + POINT + `
+in vec2 aPos; in vec3 iBlock; uniform sampler2D uWater; out float vDist; flat out int vKind;
+void main() { vec2 p = iBlock.xy + aPos; vec3 w = vec3(p.x, texelFetch(uWater, point(ivec2(p)), 0).r, p.y); vKind = int(iBlock.z); vDist = distance(w, uEye); gl_Position = uViewProj * vec4(gpu(w), 1.0); }`, LIGHT + `
+in float vDist; flat in int vKind; uniform float uFogEnd; out vec4 frag;
+void main() { vec3 c = vKind == 1 ? vec3(0.36, 0.30, 0.08) : vKind == 2 ? vec3(0.90, 0.22, 0.02) : vec3(0.12, 0.25, 0.45); frag = vec4(mix(c, uFogColor, clamp((vDist - uFogEnd * 0.6) / (uFogEnd * 0.4), 0.0, 1.0)), vKind == 2 ? 0.9 : 0.6); }`);
 
 // ---------- terrain grids: one template per step (1, 2, 4, 8 points), with a skirt round the edge ----------
 const grids = [1, 2, 4, 8].map(step => {
@@ -203,13 +215,17 @@ const grids = [1, 2, 4, 8].map(step => {
   return {step, vao, inst, count: idx.length, data: new Float32Array(4096 * 3)};
 });
 
-// water: a unit square
-const waterVao = (() => {
+// water: a block as one square where it is level, else a square a point
+const waterGrids = [8, 1].map(step => {
+  const v = [];
+  for (let y = 0; y < 8; y += step) for (let x = 0; x < 8; x += step) v.push(x, y, x + step, y, x, y + step, x, y + step, x + step, y, x + step, y + step);
   const vao = gl.createVertexArray(); gl.bindVertexArray(vao);
-  const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([0, 0, 1, 0, 0, 1, 1, 1]), gl.STATIC_DRAW);
+  const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(v), gl.STATIC_DRAW);
   const a = gl.getAttribLocation(waterProg.p, 'aPos'); gl.enableVertexAttribArray(a); gl.vertexAttribPointer(a, 2, gl.FLOAT, false, 8, 0);
-  gl.bindVertexArray(null); return vao;
-})();
+  const inst = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, inst);
+  const i = gl.getAttribLocation(waterProg.p, 'iBlock'); gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, 3, gl.FLOAT, false, 12, 0); gl.vertexAttribDivisor(i, 1);
+  gl.bindVertexArray(null); return {vao, inst, count: v.length / 2};
+});
 
 // ---------- state ----------
 const S = {manifest: null, terrainTex: null, map: null, models: null, cam: {x: 512, y: 200, z: 512, yaw: 0, pitch: -0.7}, speed: 40, keys: new Set(), dist: 256, topDown: false};
@@ -240,6 +256,7 @@ async function loadModels() {
   gl.enableVertexAttribArray(A('iPos')); gl.vertexAttribDivisor(A('iPos'), 1);
   gl.enableVertexAttribArray(A('iQuat')); gl.vertexAttribDivisor(A('iQuat'), 1);
   gl.enableVertexAttribArray(A('iScale')); gl.vertexAttribDivisor(A('iScale'), 1);
+  gl.enableVertexAttribArray(A('iTint')); gl.vertexAttribDivisor(A('iTint'), 1);
   gl.bindVertexArray(null);
   // model textures: one array per size; modes as a R8UI texture, a row per array
   const arrays = S.manifest.textures.model, tex = [];
@@ -258,36 +275,24 @@ async function loadModels() {
 async function loadMap(id, place) {
   const m = S.manifest.maps.find(q => q.id === id);
   status(`Loading ${m.name || 'map ' + id}…`);
-  const t = new DataView(await fetchBin(`maps/${id}/terrain.bin`)), cc = t.getUint32(0, true), W = m.width, H = m.height;
-  const heights = new Uint16Array(W * H), info = new Uint32Array(W * H), tileOff = 4 + cc * 1024;
-  for (let ty = 0; ty < m.tilesY; ty++) for (let tx = 0; tx < m.tilesX; tx++) {
-    const c = t.getUint16(tileOff + (tx + ty * m.tilesX) * 2, true), base = 4 + c * 1024;
-    for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
-      const p = t.getUint32(base + (y * 16 + x) * 4, true), o = (ty * 16 + y) * W + tx * 16 + x;
-      heights[o] = p & 0xFFF; info[o] = p;
-    }
-  }
+  const W = m.width, H = m.height, {heights, info} = readTerrain(m, await fetchBin(`maps/${id}/terrain.bin`));
   const tex = (fmt, f, data) => { const tx = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, tx); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1); gl.texImage2D(gl.TEXTURE_2D, 0, fmt, W, H, 0, f, fmt === gl.R16UI ? gl.UNSIGNED_SHORT : gl.UNSIGNED_INT, data); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST); return tx; };
-  if (S.map) { gl.deleteTexture(S.map.hTex); gl.deleteTexture(S.map.iTex); }
+  if (S.map) { gl.deleteTexture(S.map.hTex); gl.deleteTexture(S.map.iTex); gl.deleteTexture(S.map.wTex); }
+  const water = waterOf(m, heights, await fetchBin(`maps/${id}/water.bin`));
+  const wTex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, wTex); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.R32F, W, H, 0, gl.RED, gl.FLOAT, water.heights);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
   // each tile's height range, for culling
   const tiles = [];
   for (let ty = 0; ty < m.tilesY; ty++) for (let tx = 0; tx < m.tilesX; tx++) {
     let lo = 4095, hi = 0;
-    for (let y = 0; y <= 16; y++) for (let x = 0; x <= 16; x++) { const h = heights[Math.min(H - 1, ty * 16 + y) * W + Math.min(W - 1, tx * 16 + x)]; if (h < lo) lo = h; if (h > hi) hi = h; }
+    for (let y = 0; y <= 16; y++) for (let x = 0; x <= 16; x++) { const h = heights[pointAt(m, tx * 16 + x, ty * 16 + y)]; if (h < lo) lo = h; if (h > hi) hi = h; }
     tiles.push([tx * 16, ty * 16, lo / 32 - 2, hi / 32]);
   }
-  const map = S.map = {id, m, W, H, heights, info, tiles, hTex: tex(gl.R16UI, gl.RED_INTEGER, heights), iTex: tex(gl.R32UI, gl.RED_INTEGER, info), objects: null, objJson: null, links: null};
+  const map = S.map = {id, m, W, H, heights, info, tiles, water: water.blocks, wTex, hTex: tex(gl.R16UI, gl.RED_INTEGER, heights), iTex: tex(gl.R32UI, gl.RED_INTEGER, info), objects: null, objJson: null, links: null};
   // objects: grouped by model
-  const ob = await fetchBin(`maps/${id}/objects.bin`), dv = new DataView(ob), n = ob.byteLength / OBJECT_BYTES;
-  map.objects = {n, pos: new Float32Array(n * 3), quat: new Float32Array(n * 4), scale: new Float32Array(n * 3), size: new Float32Array(n), model: new Uint16Array(n), idx: new Uint16Array(n)};
-  for (let i = 0; i < n; i++) {
-    const at = i * OBJECT_BYTES;
-    for (let k = 0; k < 3; k++) map.objects.pos[i * 3 + k] = dv.getFloat32(at + k * 4, true);
-    for (let k = 0; k < 4; k++) map.objects.quat[i * 4 + k] = dv.getInt16(at + 12 + k * 2, true) / 32767;
-    map.objects.model[i] = dv.getUint16(at + 20, true); map.objects.idx[i] = dv.getUint16(at + 22, true);
-    for (let k = 0; k < 3; k++) map.objects.scale[i * 3 + k] = dv.getUint16(at + 24 + k * 2, true) / 100;
-    map.objects.size[i] = Math.max(...map.objects.scale.subarray(i * 3, i * 3 + 3));   // for culling
-  }
+  map.objects = readObjects(await fetchBin(`maps/${id}/objects.bin`));
+  const n = map.objects.n;
   map.links = await fetchJson(`maps/${id}/links.json`);
   fetchJson(`maps/${id}/objects.json`).then(j => { if (S.map === map) map.objJson = j; });
   if (place) { Object.assign(S.cam, place); if (S.cam.y == null) S.cam.y = heightAt(S.cam.x, S.cam.z) + 20; }   // no height: above the ground
@@ -299,7 +304,33 @@ async function loadMap(id, place) {
 }
 
 // ---------- drawing ----------
-const heightAt = (x, z) => { const m = S.map; if (!m) return 0; const xi = Math.max(0, Math.min(m.W - 1, Math.round(x))), zi = Math.max(0, Math.min(m.H - 1, Math.round(z))); return m.heights[zi * m.W + xi] / 32; };
+const heightAt = (x, z) => S.map ? S.map.heights[pointAt(S.map.m, Math.round(x), Math.round(z))] / 32 : 0;
+
+// The haze where the camera is: black underground, the sky's colour elsewhere, and near a map's fogs their colour, and
+// thicker (u9.exe 0x5B97E0). Returns the colour and how far one sees, as a part of the draw distance.
+const SKY = [0.55, 0.65, 0.78];
+function haze(m, c) {
+  const base = m.underground ? [0, 0, 0] : SKY, thin = m.underground ? 1 / 30000 : 1.85e-5, col = [0, 0, 0];
+  let w = 0;
+  for (const f of m.fogs) {
+    const d = Math.hypot(f.x - c.x, f.row - c.z, f.height / 32 - c.y);
+    if (d >= f.range) continue;
+    const s = (Math.cos(Math.PI * d / f.range) + 1) / 2 * f.strength / 100;
+    w += s; f.colour.forEach((v, k) => { col[k] += v / 255 * s; });
+  }
+  if (w > 1) { col.forEach((v, k) => { col[k] = v / w; }); w = 1; }
+  return {colour: base.map((v, k) => v * (1 - w) + col[k]), reach: Math.min(1, thin / (thin * (1 - w) + (1.85e-5 + 2.15e-5 * w) * w))};
+}
+
+// where to draw the map: once, or for maps that wrap also at the copies past its edges that are near enough to see
+function copies(m, c, far) {
+  const out = [];
+  for (const oz of m.wraps ? [-m.height, 0, m.height] : [0]) for (const ox of m.wraps ? [-m.width, 0, m.width] : [0]) {
+    const dx = Math.max(ox - c.x, 0, c.x - ox - m.width), dz = Math.max(oz - c.z, 0, c.z - oz - m.height);
+    if (Math.hypot(dx, dz) < far + 24 || (!ox && !oz)) out.push([ox, oz]);
+  }
+  return out;
+}
 
 function frame() {
   // whole pixels: the canvas rounds a fractional size down, and comparing against the unrounded one would reset (clear
@@ -308,29 +339,30 @@ function frame() {
   if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
   move();
   gl.viewport(0, 0, w, h);
-  const fog = [0.55, 0.65, 0.78];
+  const {colour: fog, reach} = S.map ? haze(S.map.m, S.cam) : {colour: SKY, reach: 1}, far = S.dist * reach;
   gl.clearColor(...fog, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
   if (!S.map) return requestAnimationFrame(frame);
   const c = S.cam, eye = [c.x, c.y, -c.z];
-  const proj = mat.persp(Math.PI / 3, w / h, 0.1, S.dist * 1.5 + c.y), view = mat.view(eye, c.yaw, c.pitch), vp = mat.mul(proj, view), pl = frustum(vp);
+  const proj = mat.persp(Math.PI / 3, w / h, 0.1, far * 1.5 + c.y), view = mat.view(eye, c.yaw, c.pitch), vp = mat.mul(proj, view), pl = frustum(vp);
   gl.enable(gl.DEPTH_TEST);
-  const common = p => { gl.useProgram(p.p); gl.uniformMatrix4fv(p.u.uViewProj, false, vp); gl.uniform3f(p.u.uEye, c.x, c.y, c.z); gl.uniform1f(p.u.uFogEnd, S.dist); if (p.u.uFogColor) gl.uniform3f(p.u.uFogColor, ...fog); };
+  const common = p => { gl.useProgram(p.p); gl.uniformMatrix4fv(p.u.uViewProj, false, vp); gl.uniform3f(p.u.uEye, c.x, c.y, c.z); gl.uniform1f(p.u.uFogEnd, far); if (p.u.uSize) { gl.uniform2i(p.u.uSize, S.map.W, S.map.H); gl.uniform1i(p.u.uWraps, S.map.m.wraps ? 1 : 0); } if (p.u.uFogColor) gl.uniform3f(p.u.uFogColor, ...fog); };
 
   // terrain: visible tiles, the grid step by distance
-  const m = S.map;
+  const m = S.map, places = copies(m.m, c, far);
   common(terrainProg);
   gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, m.hTex); gl.uniform1i(terrainProg.u.uHeight, 0);
   gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, m.iTex); gl.uniform1i(terrainProg.u.uInfo, 1);
   gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D_ARRAY, S.terrainTex); gl.uniform1i(terrainProg.u.uTex, 2);
-  gl.uniform2i(terrainProg.u.uSize, m.W, m.H);
   gl.enable(gl.CULL_FACE); gl.cullFace(gl.BACK);
   const counts = [0, 0, 0, 0];
   let tilesDrawn = 0;
-  for (const [tx, tz, lo, hi] of m.tiles) {
+  for (const [ox, oz] of places) for (const [x0, z0, lo, hi] of m.tiles) {
+    const tx = x0 + ox, tz = z0 + oz;
     const cx = tx + 8, cz = tz + 8, d = Math.hypot(cx - c.x, cz - c.z, (lo + hi) / 2 - c.y);
-    if (d > S.dist + 24) continue;
+    if (d > far + 24) continue;
     if (!boxIn(pl, tx, lo, -(tz + 16), tx + 16, hi, -tz)) continue;
     const g = d < 48 ? 0 : d < 120 ? 1 : d < 260 ? 2 : 3, gr = grids[g];
+    if ((counts[g] + 1) * 3 > gr.data.length) { const more = new Float32Array(gr.data.length * 2); more.set(gr.data); gr.data = more; }
     gr.data.set([tx, tz, gr.step], counts[g] * 3); counts[g]++; tilesDrawn++;
   }
   // drawn front faces are counter-clockwise in GPU space; the grid winds that way seen from above
@@ -344,55 +376,77 @@ function frame() {
   if (M && O && $('#models').checked) {
     gl.disable(gl.CULL_FACE);   // the y/z swap mirrors models: draw both sides (EXPORT.md)
     const runs = [], data = M.instData; let n = 0;
-    const byKey = new Map();
-    for (let i = 0; i < O.n; i++) {
+    const byKey = new Map(), clear = [];   // clear: see-through objects, drawn one by one from the farthest
+    for (const [ox, oz] of places) for (let i = 0; i < O.n; i++) {
       const md = M.models[O.model[i]]; if (!md) continue;
-      const x = O.pos[i * 3], y = O.pos[i * 3 + 1], z = O.pos[i * 3 + 2];
+      const x = O.pos[i * 3] + ox, y = O.pos[i * 3 + 1], z = O.pos[i * 3 + 2] + oz;
       const d = Math.hypot(x - c.x, y - c.y, z - c.z);
       const r = md.radius * O.size[i];
-      if (d > S.dist + r) continue;
+      if (d > far + r) continue;
       if (!sphereIn(pl, x, y, -z, r + 0.5)) continue;
       let lod = 0;
       while (lod < md.lods.length - 1 && md.dist[lod] != null && d > md.dist[lod]) lod++;
       const key = O.model[i] * 8 + lod;
+      if (O.tint[i * 4 + 3] < 1) { clear.push([d, key, i, ox, oz]); continue; }
       if (!byKey.has(key)) byKey.set(key, []);
-      byKey.get(key).push(i);
+      byKey.get(key).push(i, ox, oz);
     }
+    const put = (i, ox, oz) => {
+      const at = n++ * 14;
+      data[at] = O.pos[i * 3] + ox; data[at + 1] = O.pos[i * 3 + 1]; data[at + 2] = O.pos[i * 3 + 2] + oz;
+      data.set(O.quat.subarray(i * 4, i * 4 + 4), at + 3); data.set(O.scale.subarray(i * 3, i * 3 + 3), at + 7); data.set(O.tint.subarray(i * 4, i * 4 + 4), at + 10);
+    };
     for (const [key, list] of byKey) {
-      if (n + list.length > data.length / 10) break;
-      runs.push([key, n, list.length]);
-      for (const i of list) { data.set(O.pos.subarray(i * 3, i * 3 + 3), n * 10); data.set(O.quat.subarray(i * 4, i * 4 + 4), n * 10 + 3); data.set(O.scale.subarray(i * 3, i * 3 + 3), n * 10 + 7); n++; }
+      if (n + list.length / 3 > data.length / 14) break;
+      runs.push([key, n, list.length / 3]);
+      for (let k = 0; k < list.length; k += 3) put(list[k], list[k + 1], list[k + 2]);
     }
+    const clearRuns = [];
+    for (const [, key, i, ox, oz] of clear.sort((a, b) => b[0] - a[0])) { if (n + 1 > data.length / 14) break; clearRuns.push([key, n, 1]); put(i, ox, oz); }
     objsDrawn = n;
     common(modelProg);
     gl.bindVertexArray(M.vao);
-    gl.bindBuffer(gl.ARRAY_BUFFER, M.inst); gl.bufferData(gl.ARRAY_BUFFER, data.subarray(0, n * 10), gl.STREAM_DRAW);
+    gl.bindBuffer(gl.ARRAY_BUFFER, M.inst); gl.bufferData(gl.ARRAY_BUFFER, data.subarray(0, n * 14), gl.STREAM_DRAW);
     for (let i = 0; i < 8; i++) { gl.activeTexture(gl.TEXTURE3 + i); gl.bindTexture(gl.TEXTURE_2D_ARRAY, M.tex[Math.min(i, M.tex.length - 1)]); gl.uniform1i(modelProg.u['uT' + i], 3 + i); }
     gl.activeTexture(gl.TEXTURE11); gl.bindTexture(gl.TEXTURE_2D, M.modeTex); gl.uniform1i(modelProg.u.uModes, 11);
     gl.uniform1iv(modelProg.u.uFirst, new Int32Array([...M.first, 0, 0, 0, 0, 0, 0, 0, 0].slice(0, 8))); gl.uniform1i(modelProg.u.uMaxLayers, MAX_LAYERS);
-    const iPos = gl.getAttribLocation(modelProg.p, 'iPos'), iQuat = gl.getAttribLocation(modelProg.p, 'iQuat'), iScale = gl.getAttribLocation(modelProg.p, 'iScale');
-    const drawRuns = blendedOnly => {
+    const iPos = gl.getAttribLocation(modelProg.p, 'iPos'), iQuat = gl.getAttribLocation(modelProg.p, 'iQuat'), iScale = gl.getAttribLocation(modelProg.p, 'iScale'), iTint = gl.getAttribLocation(modelProg.p, 'iTint');
+    const drawRuns = (runs, blendedOnly) => {
       for (const [key, start, count] of runs) {
         const md = M.models[key >> 3], l = md.lods[key & 7];
         if (blendedOnly && !l.blended) continue;
-        gl.vertexAttribPointer(iPos, 3, gl.FLOAT, false, 40, start * 40);
-        gl.vertexAttribPointer(iQuat, 4, gl.FLOAT, false, 40, start * 40 + 12);
-        gl.vertexAttribPointer(iScale, 3, gl.FLOAT, false, 40, start * 40 + 28);
+        gl.vertexAttribPointer(iPos, 3, gl.FLOAT, false, 56, start * 56);
+        gl.vertexAttribPointer(iQuat, 4, gl.FLOAT, false, 56, start * 56 + 12);
+        gl.vertexAttribPointer(iScale, 3, gl.FLOAT, false, 56, start * 56 + 28);
+        gl.vertexAttribPointer(iTint, 4, gl.FLOAT, false, 56, start * 56 + 40);
         gl.drawElementsInstanced(gl.TRIANGLES, l.indexCount, gl.UNSIGNED_INT, l.firstIndex * 4, count);
       }
     };
-    gl.uniform1i(modelProg.u.uPass, 0); drawRuns(false);
+    gl.uniform1i(modelProg.u.uPass, 0); drawRuns(runs, false);
     gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false);
-    gl.uniform1i(modelProg.u.uPass, 1); drawRuns(true);
+    gl.uniform1i(modelProg.u.uPass, 2); drawRuns(clearRuns, false);
+    gl.uniform1i(modelProg.u.uPass, 1); drawRuns(runs, true); drawRuns(clearRuns, true);
     gl.depthMask(true); gl.disable(gl.BLEND);
   }
 
   // water
-  if ($('#water').checked && m.m.waterHeight) {
+  if ($('#water').checked && m.water.length) {
     common(waterProg); gl.disable(gl.CULL_FACE);
-    gl.uniform2f(waterProg.u.uSize2, m.W, m.H); gl.uniform1f(waterProg.u.uY, m.m.waterHeight / 32);
+    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, m.wTex); gl.uniform1i(waterProg.u.uWater, 0);
     gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
-    gl.bindVertexArray(waterVao); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4); gl.disable(gl.BLEND);
+    const level = [], uneven = [];
+    for (const [ox, oz] of places) for (const [x0, z0, kind, lo, hi] of m.water) {
+      const x = x0 + ox, z = z0 + oz;
+      if (Math.hypot(x + 4 - c.x, z + 4 - c.z, (lo + hi) / 2 - c.y) > far + 8 || !boxIn(pl, x, lo - 0.01, -(z + 8), x + 8, hi + 0.01, -z)) continue;
+      (lo === hi ? level : uneven).push(x, z, kind);
+    }
+    [level, uneven].forEach((list, k) => {
+      if (!list.length) return;
+      const g = waterGrids[k];
+      gl.bindVertexArray(g.vao); gl.bindBuffer(gl.ARRAY_BUFFER, g.inst); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(list), gl.STREAM_DRAW);
+      gl.drawArraysInstanced(gl.TRIANGLES, 0, g.count, list.length / 3);
+    });
+    gl.disable(gl.BLEND);
   }
   gl.bindVertexArray(null);
   S.stats = {tilesDrawn, objsDrawn};
@@ -410,6 +464,8 @@ function move() {
   if (S.walk) { const cp = Math.cos(c.pitch); c.x += fx * cp * sp; c.y += Math.sin(c.pitch) * sp; c.z += fz * cp * sp; }
   if (k.has('KeyD')) { c.x += fz * sp; c.z -= fx * sp; } if (k.has('KeyA')) { c.x -= fz * sp; c.z += fx * sp; }
   if (k.has('KeyE')) c.y += sp; if (k.has('KeyQ')) c.y -= sp;
+  const m = S.map?.m;   // past the edge of a map that wraps is its other side
+  if (m?.wraps) { c.x = (c.x % m.width + m.width) % m.width; c.z = (c.z % m.height + m.height) % m.height; }
   if (k.size || S.walk) scheduleHash();
 }
 addEventListener('keydown', e => {
@@ -454,15 +510,17 @@ function pick(px, py) {
   let hit = null;
   for (let s = 0; s < S.dist * 1.5; s += 0.25) { const x = c.x + dir[0] * s, y = c.y + dir[1] * s, z = c.z + dir[2] * s; if (y <= heightAt(x, z)) { hit = [x, y, z]; break; } }
   if (!hit) return;
+  if (m.m.wraps) { hit[0] = (hit[0] % m.W + m.W) % m.W; hit[2] = (hit[2] % m.H + m.H) % m.H; }
+  const onMap = (x, row) => `<p><a href="../#u9/M${m.id}?view=${x.toFixed(1)},${(m.H - row).toFixed(1)},4">Show on the map</a></p>`;
   const O = m.objects, list = m.objJson || [];
   let best = -1, bd = 3;
   for (let i = 0; i < list.length; i++) { const o = list[i], d = Math.hypot(o.x - hit[0], o.row - hit[2]); if (d < bd) { bd = d; best = i; } }
   const box = $('#info');
   const link = best >= 0 ? m.links.find(l => l.object === best) : null;
-  if (best < 0) { box.style.display = 'block'; box.innerHTML = `<h2>Ground</h2><p>x ${hit[0].toFixed(1)}, y ${hit[2].toFixed(1)} · height ${(hit[1] * 32).toFixed(0)}</p>`; return; }
+  if (best < 0) { box.style.display = 'block'; box.innerHTML = `<h2>Ground</h2><p>x ${hit[0].toFixed(1)}, y ${hit[2].toFixed(1)} · height ${(hit[1] * 32).toFixed(0)}</p>` + onMap(hit[0], hit[2]); return; }
   const o = list[best];
   box.style.display = 'block';
-  box.innerHTML = `<h2>${esc(o.name || 'type ' + o.type)}</h2><p>Type ${o.type}${o.model != null ? `, model ${o.model}` : ''} · ${o.fixed ? 'can’t be moved' : 'can be moved'}${o.drawn ? '' : ' · not shown in the game'}<br>x ${o.x.toFixed(1)}, y ${o.row.toFixed(1)}, height ${o.height}</p>` +
+  box.innerHTML = `<h2>${esc(o.name || 'type ' + o.type)}</h2><p>Type ${o.type}${o.model != null ? `, model ${o.model}` : ''} · ${o.fixed ? 'can’t be moved' : 'can be moved'}${o.drawn ? '' : ' · not shown in the game'}<br>x ${o.x.toFixed(1)}, y ${o.row.toFixed(1)}, height ${o.height}</p>` + onMap(o.x, o.row) +
     (link ? `<p>Leads to <b>${esc(mapName(link.toMap))}</b></p><button id="go">Go there</button>` : '') + `<button id="close">Close</button>`;
   $('#close').onclick = () => { box.style.display = 'none'; };
   if (link) $('#go').onclick = () => { box.style.display = 'none'; loadMap(link.toMap, link.toX != null ? {x: link.toX, z: link.toRow, y: (link.toHeight || 0) / 32 + 20, pitch: -0.5} : null); };
@@ -473,7 +531,7 @@ const mapName = id => { const m = S.manifest.maps.find(q => q.id === id); return
 // ---------- the address: #map=9&x=..&y=..&z=..&yaw=..&pitch=.. ----------
 let hashTimer = 0;
 const scheduleHash = () => { clearTimeout(hashTimer); hashTimer = setTimeout(writeHash, 400); };
-function writeHash() { if (!S.map) return; const c = S.cam; history.replaceState(null, '', `#map=${S.map.id}&x=${c.x.toFixed(1)}&y=${c.y.toFixed(1)}&z=${c.z.toFixed(1)}&yaw=${c.yaw.toFixed(3)}&pitch=${c.pitch.toFixed(3)}`); }
+function writeHash() { if (!S.map) return; $('#panel h1 a').href = `../#u9/M${S.map.id}`; const c = S.cam; history.replaceState(null, '', `#map=${S.map.id}&x=${c.x.toFixed(1)}&y=${c.y.toFixed(1)}&z=${c.z.toFixed(1)}&yaw=${c.yaw.toFixed(3)}&pitch=${c.pitch.toFixed(3)}`); }
 const readHash = () => Object.fromEntries(new URLSearchParams(location.hash.slice(1)));
 
 // ---------- start ----------

@@ -13,12 +13,13 @@ import rov2 from './rov2/index.js';
 import u7bg from './u7bg/index.js';
 import u7si from './u7si/index.js';
 import u8 from './u8/index.js';
+import u9 from './u9/index.js';
 import uw1 from './uw1/index.js';
 import uw2 from './uw2/index.js';
 import drash from './drash/index.js';
 
-// In the order of the story (the canon timeline), not of release. A game with `href` is a page of its own (the 3D
-// viewers): choosing it opens that page.
+// In the order of the story (the canon timeline), not of release. A game with `href` instead of maps is a page of its
+// own: choosing it opens that page.
 export const GAMES = [
   u0,
   u1,
@@ -37,5 +38,5 @@ export const GAMES = [
   uw2,
   u7si,
   u8,
-  {id: 'u9', title: 'Ultima IX: Ascension (opens 3D view)', href: 'u9viewer/'},
+  u9,
 ];
