@@ -9,10 +9,25 @@ const TE3 = [[0x389, 0x2ED], [0x335, 0x15D], [0x3DA, 0x19D], [0x08C, 0x24E], [0x
 const TA3 = [[0x02D, 0x082], [0x019, 0x083], [0x051, 0x093], [0x0D1, 0x05B], [0x095, 0x0EC], [0x04A, 0x0C3], [0x0F4, 0x0AC], [0x0E4, 0x0B4], [0x0D4, 0x0BC], [0x08D, 0x03C], [0x0AD, 0x03C], [0x09D, 0x044], [0x0BD, 0x044], [0x00D, 0x0F4], [0x0B5, 0x0E4], [0x0C5, 0x0F4], [0x0CD, 0x0F4], [0x0ED, 0x0F4], [0x014, 0x0DA], [0x0B1, 0x083]];
 const at = (t, i, z) => t[i] ? [t[i][0], t[i][1], z] : null;
 
+const LEVELS = ['Valley of Eodon', 'Level 1', 'Level 2', 'Level 3', 'Level 4', 'Level 5'];
+
 export default makeEngine({
   id: 'se', title: 'The Savage Empire', version: 'PC/GOG version. Maps, objects and people as they are at the start of a new game.',
   startHour: 12,
-  levels: ['Valley of Eodon', 'Level 1', 'Level 2', 'Level 3', 'Level 4', 'Level 5'],
+  levels: LEVELS,
+  // playthroughs logged by the game's port (docs/port/PORT.md there), on the same squares as the maps here. A new game
+  // starts on 1/1/0, so the default clock's days are the game's
+  journey: {
+    size: 1024,
+    names: async () => null,   // the log names no items or people
+    place: e => ({map: `L${e.level}`, x: e.x, y: e.y}),
+    levelOf: mapId => /^L[0-5]$/.test(mapId) ? +mapId[1] : null,
+    levelName: z => z ? LEVELS[z] : 'the Valley of Eodon',
+    kinds: ['deaths', 'travel', 'saves'],
+    // music.c PartyUnconscious: the Avatar doesn't die here
+    words: {death: 'Overcome by wounds', resurrect: 'Woke in Intanya’s hut, a week later'},
+    where: ' as <b>journey.jsonl</b> in a dated folder of its <b>recordings</b> folder',
+  },
   redGates: [],
   objLadder: -1, objRedGate: -1, objEgg: 0xE6,
   // egg.c EGG_hatches: no hours. How many of each embryo depends on its type: 0x7F and 0xCB make 10-20 piles; 0x143
@@ -51,6 +66,8 @@ export default makeEngine({
     if (t === 0x124) return [me, ...[0, 1, 2, 3].map(j => ({type: 0x11A, frame: 0, dx: DX[j], dy: DY[j]}))];
     return [me];
   },
+  // object.c (objtype.c) StackableTypes: the types whose quantity byte is a count (QuanType 2)
+  stackable: [0x24, 0x2D, 0x29, 0x36, 0x37, 0x38, 0x48, 0x46, 0x49, 0x4A, 0x66, 0x67, 0x68, 0x69, 0x6C, 0x6D, 0x6E, 0xD2, 0x84, 0x2C, 0x85, 0x73, 0x78, 0x7B, 0x81, 0x89, 0xB4, 0x82, 0xC0, 0x86, 0x8B, 0x8C, 0xBF, 0xCC, 0xCE, 0xD6, 0x5D, 0x30, 0x0A, 0x2F, 0x1A, 0xF0, 0xD3, 0xFC, 0x1B, 0xD0, 0x45],
   entranceTypes: [0x14, 0xA3, 0x16, 0xE3, 0x103, 0xA0],
   entrance: r => r.type === 0x14 ? at(T14, r.qual, 1) : r.type === 0xA3 ? at(TA3, r.qual - 101, 2) : r.type === 0x16 ? at(T16, r.qual - 1, r.qual === 8 ? 2 : 0)
     : r.type === 0xE3 ? at(TE3, r.qual - 104, 0) : r.type === 0x103 ? [0xC0, 0x1CC, 0] : r.type === 0xA0 ? [0x9D, 0x89, 3] : null,

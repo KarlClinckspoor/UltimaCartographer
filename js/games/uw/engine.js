@@ -71,6 +71,11 @@ export function makeUW(cfg) {
         for (const {l, v} of [{l: L, v: lv}, ...others]) v.objects.forEach(o => { const k = ends(o?.link); if (k?.kind === 'teleport' && k.level === id) arriveAt(l.id, k.x, k.y); });
       }
       const sq = (tx, ty) => [tx, 63 - ty];
+      // the square of another level whose teleport arrives here, at tx, ty
+      const leftFrom = async (from, tx, ty) => {
+        const o = (await level(from)).objects.find(o => { const k = ends(o?.link); return k?.kind === 'teleport' && k.level === id && k.x === tx && k.y === ty; });
+        return o && sq(o.x, o.y);
+      };
       let tele = '', arr = '', start = '';
       const seen = new Set();
       for (const {o} of out) { const k = o.y * 64 + o.x; if (seen.has(k)) continue; seen.add(k); const [x, y] = sq(o.x, o.y); tele += `<circle cx="${x + .5}" cy="${y + .5}" r=".32" fill="${C.tele}" stroke="#111" stroke-width=".08"/>`; }
@@ -102,7 +107,7 @@ export function makeUW(cfg) {
         const links = [];
         for (const o of list) { const k = ends(o.link); if (k?.kind === 'teleport') links.push({label: k.level === id ? 'Where it leads' : `To ${nameOf(k.level)}`, map: `L${k.level}`, focus: sq(k.x, k.y)}); }
         const from = arrive.get(ty * 64 + tx);
-        if (from) for (const l of from) if (l !== id) links.push({label: `Back to ${nameOf(l)}`, map: `L${l}`});
+        if (from) for (const l of from) if (l !== id) links.push({label: `Back to ${nameOf(l)}`, map: `L${l}`, focus: () => leftFrom(l, tx, ty)});
         const shown = list.filter(o => !o.flags?.includes('invisible') || o.link || o.desc);
         const flags = [t.flags & 1 && 'a door', t.flags & 4 && 'magic does not work here'].filter(Boolean);
         const body = `<p class="muted">${esc(cap(TYPES[t.type] || `type ${t.type}`))}${t.type ? `, floor height ${t.floor}` : ''}${flags.length ? ` · ${flags.join(', ')}` : ''}</p>` +

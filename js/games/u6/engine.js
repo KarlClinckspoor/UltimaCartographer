@@ -1,7 +1,7 @@
 // The Ultima VI engine (Ultima VI, The Savage Empire, Martian Dreams): maps drawn in the browser, a
 // grid tile at a time, from the game's own chunk map and object blocks (data/<game>, by
 // tools/extract-u6.mjs). Formats and rules: u6-decompiled SRC (map.c, object.c, npctrack.c, objcmd.c).
-import {esc, g, svgDoc, swatch, ring, label, gridLines, gridSwatch, p, image} from '../../lib/draw.js';
+import {esc, g, svgDoc, swatch, ring, label, path, gridLines, gridSwatch, p, image} from '../../lib/draw.js';
 import {RUNES_PARAM, loadFont, words, runicBlock} from '../../lib/runes.js';
 
 const DOUBLE_H = 0x40, DOUBLE_W = 0x80, BACKGROUND = 0x20, FOREGROUND = 0x10;   // TileFlag / TileFlag2 bits (u6.h)
@@ -13,7 +13,7 @@ const cap = s => s.replace(/^\w/, c => c.toUpperCase());
 const clean = (s, n = 1) => (s || '').replace(/\/(\w*)/g, n === 1 ? '$1' : '').replace(/\\(\w*)/g, n === 1 ? '' : '$1').trim();
 
 // objlist (console.c GAME_Load): the arrays for objects 0-FFh (the NPCs), then the game state.
-const OL = {status: 0, pos: 0x100, shape: 0x400, amount: 0x600, orig: 5617, state: 7153};
+const OL = {status: 0, pos: 0x100, shape: 0x400, amount: 0x600, dex: 0xA00, orig: 5617, state: 7153};
 
 // ---------- animation (data from tools/extract-u6.mjs, which says where each rule comes from) ----------
 // At display tick n (the game's AnimFrameCounter and PaletteCycle, both n after n ticks):
@@ -150,7 +150,7 @@ export function makeEngine(cfg) {
     d.u16 = u16;
     // object blocks: a count, then 8-byte records (status, x/y/z in 3 bytes, type | frame << 10, quantity, quality)
     const all = [];
-    const blocks = (b, n) => { let o = 0; for (let k = 0; k < n && o < b.length; k++) { const cnt = u16(b, o), recs = []; o += 2; for (let i = 0; i < cnt; i++, o += 8) recs.push(rec(b, o)); for (const r of recs) if ((r.status & 0x18) === CONTAINED) { const c = recs[r.assoc]; if (c) (c.contents ||= []).push(r); } all.push(...recs); } };
+    const blocks = (b, n) => { let o = 0; for (let k = 0; k < n && o < b.length; k++) { const cnt = u16(b, o), recs = []; o += 2; for (let i = 0; i < cnt; i++, o += 8) recs.push(rec(b, o)); for (const r of recs) if ((r.status & 0x18) === CONTAINED) { const c = recs[r.assoc]; if (c) { (c.contents ||= []).push(r); r.parent = c; } } all.push(...recs); } };
     const rec = (b, o) => { const st = b[o], s = u16(b, o + 4); return {status: st, x: u16(b, o + 1) & 0x3FF, y: (u16(b, o + 2) >> 2) & 0x3FF, z: b[o + 3] >> 4, assoc: u16(b, o + 1), type: s & 0x3FF, frame: s >> 10, qty: b[o + 6], qual: b[o + 7]}; };
     blocks(objblk, 64); blocks(dngblk, 5);
     d.inventory = new Map();
@@ -178,6 +178,12 @@ export function makeEngine(cfg) {
       if ((st & 0x18) !== LOCXYZ) continue;
       d.npcs.push({n, type: s & 0x3FF, frame: s >> 10, x: u16(objlist, o) & 0x3FF, y: (u16(objlist, o + 1) >> 2) & 0x3FF, z: objlist[o + 2] >> 4, sched: d.schedule[n] || []});
     }
+    // Locks and keys (cfg.locks): a door or chest's quality is its lock's number, a key's the lock it fits.
+    d.keys = new Map(); d.locks = new Map();
+    if (cfg.locks) for (const r of all) {
+      if (r.type === cfg.locks.key && r.qual) { if (!d.keys.has(r.qual)) d.keys.set(r.qual, []); d.keys.get(r.qual).push(r); }
+      if (isLock(r) && r.qual && (r.status & 0x18) === LOCXYZ && r.z <= 5) { if (!d.locks.has(r.qual)) d.locks.set(r.qual, []); d.locks.get(r.qual).push(r); }
+    }
     d.moonstones = !cfg.moonstones ? [] : Array.from({length: 8}, (_, i) => { const o = OL.state + 0x2A + i * 6; return {x: u16(objlist, o), y: u16(objlist, o + 2), z: u16(objlist, o + 4)}; }).filter(m => m.x || m.y);
     d.cache = {};
     if (d.anim) d.anim = animator(d.anim, d.pal);
@@ -185,6 +191,21 @@ export function makeEngine(cfg) {
   })();
 
   const tileOf = (d, r) => d.baseTile[r.type] + r.frame;
+
+  // ---------- locks (objcmd.c UseKeyOrLockpick, UseDoor, UseChest, FailsDexCheck) ----------
+  // Door frames: 0-3 open, 4-7 closed, 8-11 locked, 12-15 magically locked; chest frames: 0 open, 1 closed, 2 locked,
+  // 3 magically locked. A key (un)locks a door or chest when its quality matches the lock's and is not 0; a lockpick
+  // only one of quality 0. A magic lock yields only to the Unlock Magic spell. Before each try a lockpick breaks (one
+  // of the stack is lost) when 1-30 at random is under (45 - DEX) / 2, DEX the active party member's; otherwise the
+  // lock opens.
+  const L = cfg.locks;
+  const isDoor = r => L && r.type >= L.doors[0] && r.type <= L.doors[1];
+  const isLock = r => L && (isDoor(r) || r.type === L.chest);
+  const lockState = r => isDoor(r) ? r.frame >> 2 : r.type === L.chest ? r.frame : -1;   // 0 open, 1 closed, 2 locked, 3 magic
+  const pickChance = dex => 1 - Math.max(0, Math.min(30, Math.trunc((45 - dex) / 2) - 1)) / 30;
+  const pct = x => `${Math.round(x * 100)}%`;
+  // where an object is when the game starts: on the map, or carried (perhaps in a bag) by NPC n
+  const holder = r => { let c = r; const via = []; while (c.parent) { c = c.parent; via.push(c); } return {top: c, via, npc: (c.status & 0x18) >= 0x10 ? c.assoc : 0}; };
   // An object on (x, y) also covers the square left of it (double width), above it (double height), or the three (both).
   function place(d, r, into = d.at) {
     const t = tileOf(d, r), f = d.tileFlag[t] || 0, parts = [[0, 0, 0]];
@@ -250,10 +271,17 @@ export function makeEngine(cfg) {
       : `<p class="muted">It hatches ${chance} the game loads its area while you are more than 8 squares away${R.inView?.(r) ? ' (this one even when you are nearer)' : ''}${when ? `, ${when}` : ''}, ` +
         `then not again until you have been more than 20 squares away. ${R.where}</p><ul>${kids}</ul>`);
   }
+  // How many things an object stands for (object.c QuanType, OBJ_GetCount): the stackable types (cfg.stackable) count
+  // their quantity byte, gold (cfg.objGold) the whole amount word (quality << 8 | quantity), every other object is one
+  // (doors, for one, keep something else in that byte). A lit torch's quantity is its burning time (objcmd.c
+  // PrintObjCountOrArticle).
+  const LIT = 0x80;
+  const count = r => r.type === cfg.objGold ? (r.qual << 8 | r.qty) : !cfg.stackable.includes(r.type) || (r.type === cfg.objTorch && r.status & LIT) ? 1 : Math.max(1, r.qty);
   function itemLine(d, r, depth = 0) {
     if (r.type === cfg.objEgg) return eggLine(d, r);
-    let s = icon(d, r) + esc(oname(d, r, r.qty > 1 ? r.qty : 1));   // "Loaves of bread (6)", as the game's plural
-    if (r.qty > 1) s += ` (${r.qty})`;
+    const n = count(r);
+    let s = icon(d, r) + esc(oname(d, r, n));   // "Loaves of bread (6)", as the game's plural
+    if (n > 1) s += ` (${n})`;
     if (r.status & INVISIBLE) s += ' <span class="muted">(invisible)</span>';
     if (cfg.note) s += cfg.note(r);
     if (r.contents && depth < 3) s += `<ul>${r.contents.map(c => `<li>${itemLine(d, c, depth + 1)}</li>`).join('')}</ul>`;
@@ -315,6 +343,46 @@ export function makeEngine(cfg) {
     const row = (k, v, c) => `<tr><th>${esc(k)}</th><td>${fmtTalk(v)}${c ? ' <span class="tag">depends</span>' : ''}</td></tr>`;
     return (t.hello ? p(`<i>${fmtTalk(t.hello)}</i>`) : '') + `<table>${t.qa.map(q => row(q.k.join(', '), q.a, q.c)).join('')}</table>` +
       '<p class="muted">The game matches only the first four letters of a keyword. “Depends” means the answer changes as the story goes on.</p>';
+  }
+
+  // What a lock or key on a square says, and links to its keys or locks. hour: where carriers stand.
+  const npcName = (d, n) => d.talk[n]?.name || `NPC ${n}`;
+  const at = r => `${r.x}, ${r.y}${r.z ? ` (${cfg.levels[r.z]})` : ''}`;
+  function keyPlace(d, k, hour) {
+    const h = holder(k), inside = h.via.length ? ` in ${h.via.map(c => `the ${oname(d, c).toLowerCase()}`).join(' in ')}` : '';
+    if (h.npc) {
+      const n = d.npcs.find(m => m.n === h.npc), now = n && npcAt(n, hour);
+      return {text: `carried by ${esc(npcName(d, h.npc))}${esc(inside)}`, link: now && {label: `Key ${k.qual}: ${npcName(d, h.npc)}`, map: `L${now.z}`, params: {hour}, focus: [now.x, now.y]}};
+    }
+    if ((h.top.status & 0x18) !== LOCXYZ || h.top.z > 5) return {text: `somewhere off the map${esc(inside)}`};
+    return {text: `${esc(inside.replace(/^ in /, 'in ') || 'lying')} at ${at(h.top)}`, link: {label: `Key ${k.qual}${inside ? inside : ''}`, map: `L${h.top.z}`, focus: [h.top.x, h.top.y]}};
+  }
+  function pickHTML(d) {
+    const who = (L.party || []).map(n => `${esc(npcName(d, n))} (DEX ${d.objlist[OL.dex + n]}) ${pct(pickChance(d.objlist[OL.dex + n]))}`);
+    return `Each try with a lockpick opens it unless the pick breaks first, which costs one pick. The chance a try works, by the active party member’s DEX: ` +
+      `${[15, 20, 25, 30].map(x => `DEX ${x}: ${pct(pickChance(x))}`).join(', ')}${who.length ? `; the companions who start with you: ${who.join(', ')}` : ''}. ` +
+      '<span class="muted">(The pick breaks when 1–30 at random is under (45 − DEX) / 2; a curse takes 3 off DEX, sleep makes it 1.)</span>';
+  }
+  function lockInfo(d, r, hour) {
+    const links = [];
+    if (!L) return {html: '', links};
+    if (r.type === L.key) {
+      if (!r.qual) return {html: p('<span class="muted">A key of quality 0: it fits no lock.</span>'), links};
+      const locks = d.locks.get(r.qual) || [];
+      for (const l of locks) links.push({label: `Lock ${r.qual}: ${oname(d, l)}`, map: `L${l.z}`, focus: [l.x, l.y]});
+      return {html: p(`<b>Key ${r.qual}.</b> ${locks.length ? `It locks and unlocks ${locks.map(l => `the ${esc(oname(d, l).toLowerCase())} at ${at(l)}`).join(', ')}.` : 'No door or chest on the map has this lock when the game starts.'}`), links};
+    }
+    if (r.type === L.pick) return {html: p(`<span class="muted">Opens locks that have no key of their own (quality 0); doors and chests with a numbered lock and magic locks it can’t open. ${pickHTML(d)}</span>`), links};
+    if (!isLock(r)) return {html: '', links};
+    const st = lockState(r);
+    if (st === 3) return {html: p('<b>Magically locked.</b> No key or lockpick opens it, only the Unlock Magic spell.'), links};
+    if (!r.qual) return {html: st === 2 ? p(`<b>Locked</b>, with no key of its own: a lockpick opens it. ${pickHTML(d)}`) : '', links};
+    const keys = d.keys.get(r.qual) || [], where = keys.map(k => keyPlace(d, k, hour));
+    for (const w of where) if (w.link) links.push(w.link);
+    const html = p(`<b>${st === 2 ? 'Locked' : 'Lock'} ${r.qual}.</b> Only key ${r.qual} ${st === 2 ? 'opens' : 'locks'} it; a lockpick can’t. ` +
+      (keys.length ? `The key is ${where.map(w => w.text).join('; another is ')}.` : L.given?.[r.qual] ? `${esc(L.given[r.qual][1])}.` : `No key ${r.qual} is anywhere in the world when the game starts.`));
+    if (!keys.length && L.given?.[r.qual]) { const n = d.npcs.find(m => m.n === L.given[r.qual][0]), now = n && npcAt(n, hour); if (now) links.push({label: `Key ${r.qual}: ${npcName(d, n.n)}`, map: `L${now.z}`, params: {hour}, focus: [now.x, now.y]}); }
+    return {html, links};
   }
 
   // Level links: up/down through a ladder, hole or mine shaft (map.c PartyChangeLevel).
@@ -450,7 +518,7 @@ export function makeEngine(cfg) {
     }
 
     // Labels: entrances named by their quality (npctrack.c DungeonNames), moongates, readable signs.
-    const parts = {names: '', gates: '', signs: '', talkers: ''}, features = [], eggFeatures = [];   // eggs last in the search list
+    const parts = {names: '', gates: '', signs: '', talkers: '', locks: ''}, features = [], eggFeatures = [];   // eggs last in the search list
     for (const r of d.objs[z]) {
       if (cfg.entranceTypes.includes(r.type) && r.qual && cfg.dungeonNames?.[r.qual - 1] && !z) {
         const nm = cfg.dungeonName(r.qual);
@@ -464,6 +532,28 @@ export function makeEngine(cfg) {
       if (r.type === cfg.objRedGate && r.qual) features.push({name: 'Red moongate', x: r.x, y: r.y, detail: 'gate'});
       if (r.type === cfg.objEgg && r.contents) eggFeatures.push({name: `Egg: ${[...new Set(r.contents.map(c => oname(d, c)))].join(', ')}`, x: r.x, y: r.y, detail: 'spawn point'});
     }
+    // numbered locks and their keys: the lock's number at each, a dashed line from a key lying on this level to its locks
+    if (L) {
+      const lockC = '#ffd27a', keyC = '#9fe3a0';
+      for (const [q, locks] of d.locks) for (const l of locks) {
+        if (l.z !== z) continue;
+        const st = lockState(l);
+        parts.locks += ring(l.x, l.y, lockC, st === 2 ? '' : '.12 .08', .1) + label(l.x + .5, l.y - .15, String(q), .8, lockC);
+        features.push({name: `${st === 2 ? 'Locked' : 'Lockable'} ${oname(d, l).toLowerCase()} (key ${q})`, x: l.x, y: l.y, detail: 'lock'});
+      }
+      const keySq = new Map();   // several keys on one square (a desk): one ring, their numbers together
+      for (const [q, keys] of d.keys) for (const k of keys) {
+        const h = holder(k);
+        if (h.npc || (h.top.status & 0x18) !== LOCXYZ || h.top.z !== z) continue;
+        const kx = h.top.x, ky = h.top.y;
+        const sq = `${kx},${ky}`;
+        if (!keySq.has(sq)) keySq.set(sq, {kx, ky, q: []});
+        keySq.get(sq).q.push(q);
+        for (const l of d.locks.get(q) || []) if (l.z === z) parts.locks += path(`M${kx + .5} ${ky + .5}L${l.x + .5} ${l.y + .5}`, keyC, .08, 'stroke-dasharray=".3 .2" opacity=".8"');
+        features.push({name: `Key ${q}${h.via.length ? ` (in ${oname(d, h.via[h.via.length - 1]).toLowerCase()})` : ''}`, x: kx, y: ky, detail: 'key'});
+      }
+      for (const {kx, ky, q} of keySq.values()) parts.locks += ring(kx, ky, keyC, '', .1) + label(kx + .5, ky - .15, q.sort((a, b) => a - b).join(', '), .8, keyC);
+    }
     for (const m of d.moonstones) if (m.z === z) { parts.gates += ring(m.x, m.y, '#b48cff', '', .14); features.push({name: 'Moongate (moonstone)', x: m.x, y: m.y, detail: 'gate'}); }
     for (const n of people) {
       const t = d.talk[n.n];
@@ -471,8 +561,17 @@ export function makeEngine(cfg) {
     }
     features.push(...eggFeatures);
 
+    // keys and lockpicks inside a container (or a bag someone carries) say what they open too
+    let links = [];
+    const keysIn = r => {
+      const found = [];
+      const walk = c => { for (const k of c.contents || []) { if (k.type === L?.key) found.push(k); walk(k); } };
+      walk(r);
+      return found.map(k => { const li = lockInfo(d, k, hour); links.push(...li.links); return li.html; }).join('');
+    };
     const cell = (x, y, _at, off = new Set()) => {
-      const key = y * W + x, links = [], spawns = off.has('spawns') ? [] : spawnAt.get(key) || [];
+      links = [];
+      const key = y * W + x, spawns = off.has('spawns') ? [] : spawnAt.get(key) || [];
       // a double-width or double-height object or person also covers the squares left of and above its own: a click
       // there shows it, as on its own square, and outlines both squares
       if (!(peopleAt.get(key) || []).some(e => !e.part) && !(at.get(key) || []).some(e => e.part === 0) && !spawns.some(e => !e.part)) {
@@ -493,14 +592,17 @@ export function makeEngine(cfg) {
           body += `<p class="muted">${n.sched.map(s => `${hh(s[0] & 31)}: ${ACTION[s[1]] ? `${ACTION[s[1]]} ` : ''}at ${s[2]}, ${s[3]}${s[4] !== z ? ` (${esc(cfg.levels[s[4]])})` : ''}${s[0] >> 5 ? ` (day ${s[0] >> 5} of the week only)` : ''}`).join('<br>')}</p>`;
           for (const s of n.sched) if (s[2] !== x || s[3] !== y || s[4] !== z) links.push({label: `At ${hh(s[0] & 31)}`, map: `L${s[4]}`, params: {hour: s[0] & 31}, focus: [s[2], s[3]]});
         }
-        const inv = d.inventory.get(n.n);
-        if (inv && inv.length) body += p(`Carries: ${inv.map(r => itemLine(d, r)).join(', ')}`);
+        const inv = d.inventory.get(n.n) || [], worn = inv.filter(r => (r.status & 0x18) === 0x18), held = inv.filter(r => (r.status & 0x18) === 0x10);
+        const invList = list => `<ul>${list.map(r => { const li = lockInfo(d, r, hour); links.push(...li.links); return `<li>${itemLine(d, r)}${li.html}${keysIn(r)}</li>`; }).join('')}</ul>`;
+        if (worn.length) body += `<p class="muted">Wears and wields:</p>${invList(worn)}`;
+        if (held.length) body += `<p class="muted">Carries:</p>${invList(held)}`;
+        if (!inv.length) body += '<p class="muted">Carries nothing.</p>';
         if (t) body += talkHTML(t);
       }
       const list = (at.get(key) || []).filter(e => e.part === 0);
       if (list.length) {
         const items = order(list).reverse();   // the one drawn on top first
-        body += `<ul>${items.map(e => `<li>${itemLine(d, e.r)}${isReadable(e.r) ? bookHTML(d, e.r, font) : ''}</li>`).join('')}</ul>`;
+        body += `<ul>${items.map(e => { const li = lockInfo(d, e.r, hour); links.push(...li.links); return `<li>${itemLine(d, e.r)}${isReadable(e.r) ? bookHTML(d, e.r, font) : ''}${li.html}${keysIn(e.r)}</li>`; }).join('')}</ul>`;
         if (!(peopleAt.get(key) || []).some(e => !e.part)) title = items[0].r.type === cfg.objEgg ? eggName(d, items[0].r) : oname(d, items[0].r);
         for (const e of items) {
           const r = e.r;
@@ -522,7 +624,8 @@ export function makeEngine(cfg) {
         cfg.signTypes.length ? 'signs and books their text' : cfg.bookTypes.length ? 'books their text' : '',
         cfg.objLadder >= 0 ? 'ladders and holes where they lead' : 'entrances where they lead',
         'eggs what they hatch, how many and how often',
-        'people their day and conversation'].filter(Boolean).join(', ')}.</p>`;
+        L ? 'locked doors and chests which key opens them and where it is, or the chance a lockpick works' : '',
+        'people their day, what they wear and carry, and their conversation'].filter(Boolean).join(', ')}.</p>`;
     return {
       title: cfg.levels[z], subtitle: `${cfg.title} · ${hh(hour)}`, width: W, height: W, native: 16, wrap: true, draw, cell, features, info,
       animate: A ? {ms: A.ms} : undefined,
@@ -534,6 +637,7 @@ export function makeEngine(cfg) {
         // only the layers this game has: The Savage Empire and Martian Dreams have no named entrances, moongates or signs
         ...(cfg.dungeonNames ? [{id: 'names', name: 'Entrance names', swatch: swatch(label(.5, .8, 'A', .9, '#ffb0a0'))}] : []),
         ...(cfg.moonstones ? [{id: 'gates', name: 'Moongates', swatch: swatch(ring(0, 0, '#b48cff', '', .14))}] : []),
+        ...(L ? [{id: 'locks', name: 'Keys and their locks', swatch: swatch(ring(0, 0, '#ffd27a'))}] : []),
         ...(cfg.signTypes.length ? [{id: 'signs', name: 'Signs', swatch: swatch(ring(0, 0, '#f4efe0', '.12 .08'))}] : []),
         {id: 'grid', name: 'Grid', swatch: gridSwatch, on: false}],
     };
@@ -544,6 +648,7 @@ export function makeEngine(cfg) {
     params: [{key: 'hour', slider: true, label: 'Hour of the day', def: cfg.startHour, min: 0, max: 23, help: 'People keep daily schedules. 0 is midnight.'},
       ...(cfg.runes ? [RUNES_PARAM] : [])],
     transient: [], defaultMap: 'L0',
+    ...(cfg.journey && {journey: cfg.journey}), ...(cfg.across && {across: cfg.across}),
     maps() { return cfg.levels.map((name, z) => ({id: `L${z}`, name})); },
     render,
     _meta: () => meta,

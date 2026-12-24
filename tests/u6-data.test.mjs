@@ -85,5 +85,17 @@ for (const g of ['u6', 'se', 'md']) {
   check('MD: Nellie Bly', Object.values(md.talk).some(t => t.name === 'Nellie Bly'));
   check('MD: 31 texts in MDTEXT.LZC', md.books.length === 31 && md.books[0].startsWith('BULLFIGHTING'));
 }
+// Ultima VI locks and keys (objcmd.c UseKeyOrLockpick): a key opens the door or chest whose quality matches its own
+{
+  const d = load('u6'), all = objects(d.bin('objblk.bin'), 64).concat(objects(d.bin('dngblk.bin'), 5));
+  const keys = new Set(all.filter(r => r.type === 0x040 && r.qual).map(r => r.qual));
+  const locks = new Set(all.filter(r => !(r.status & 0x18) && r.type >= 0x129 && r.type <= 0x12C && r.qual).map(r => r.qual));
+  check('U6: keys 2-14 lie somewhere in the world', [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14].every(q => keys.has(q)));
+  check('U6: every key fits a door', [...keys].every(q => locks.has(q)));
+  check('U6: only lock 1 (Lord British gives its key) and 255 have no key', JSON.stringify([...locks].filter(q => !keys.has(q)).sort((a, b) => a - b)) === '[1,255]');
+  check('U6: the jail keys 7-10 fit the four cell doors around the desk', [7, 8, 9, 10].every(q => all.some(r => r.type === 0x12C && r.qual === q && Math.abs(r.x - 235) <= 4 && Math.abs(r.y - 182) <= 2)));
+  const dex = n => d.bin('objlist.bin')[0xA00 + n];
+  check('U6: Dupre, Shamino and Iolo start with DEX 20, 23, 26', dex(2) === 20 && dex(3) === 23 && dex(4) === 26);
+}
 console.log(`${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

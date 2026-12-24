@@ -129,7 +129,7 @@ function renderGraph(d) {
         <p class="muted">${plural(out.length, 'way out', 'ways out')}, ${plural(into.length, 'way in', 'ways in')}.</p>`};
   };
   return {
-    title: 'How the maps connect', subtitle: 'Ultima VIII · Map connections', width: W, height: H, svg, cell, hover: false,
+    title: 'How the maps connect', subtitle: 'Ultima VIII · Map connections', width: W, height: H, svg, cell, hover: false, diagram: true,
     features: d.graph.maps.map(m => { const [x, y] = pos(m.id); return {name: mapName(m.id), x, y, detail: (m.people || []).join(', ')}; }),
     info: `<h3>How the maps connect</h3><p>Every map, with an arrow for each way from one to another: grey for teleporters, purple for scripted moves.</p>
       <p>Click a map for details and a link to open it. Bigger circles hold more items; grey ones are unused or unfinished maps.</p>`,
@@ -148,6 +148,12 @@ async function renderMap(d, id, params) {
     if (t.toMap === id) into.push(t);
   }
   const focusOn = t => { const tb = d.byId.get(t.toMap)?.bounds; return tb && t.sx != null ? [t.sx - tb.minX, t.sy - tb.minY] : undefined; };
+  // the place on its map of the item a transition starts from
+  const leftFrom = async t => {
+    if (t.fromItem == null) return null;
+    const O = await loadMap(d, t.fromMap), i = O.at.get(t.fromItem);
+    return i == null ? null : [O.sx[i] - O.bounds.minX, O.sy[i] - O.bounds.minY];
+  };
   const linkFor = t => d.byId.has(t.toMap) ? {label: t.toMap === id ? 'Where it leads' : `To ${mapName(t.toMap)}`, map: `m${t.toMap}`, focus: focusOn(t)} : null;
 
   const shownFn = off => {
@@ -227,7 +233,7 @@ async function renderMap(d, id, params) {
       const e = i != null ? info[M.ii[i]] : null;
       return {title: e ? cap(e.name) : 'Arrival point', box: [t.sx - b.minX - R, t.sy - b.minY - R, 2 * R, 2 * R],
         body: `${e ? infoHtml(e) : ''}<p>Arrive here from ${esc([...new Set(from.map(u => mapName(u.fromMap)))].join(', '))}.</p>`,
-        links: [...new Set(from.map(u => u.fromMap))].filter(m => d.byId.has(m) && m !== id).map(m => ({label: `Back to ${mapName(m)}`, map: `m${m}`}))};
+        links: [...new Set(from.map(u => u.fromMap))].filter(m => d.byId.has(m) && m !== id).map(m => ({label: `Back to ${mapName(m)}`, map: `m${m}`, focus: () => leftFrom(from.find(u => u.fromMap === m))}))};
     }
     if (hit == null) {
       const A = alphaOf(d), off = new Set(currentOff()), shown = shownFn(off);
@@ -265,7 +271,15 @@ async function renderMap(d, id, params) {
     features.push({name: cap(e.name), x: p_[0], y: p_[1], detail: e.npc != null ? 'person' : e.egg ? EGG[e.egg.kind] || 'hidden trigger' : e.class || ''});
   }
   const ln = d.node.get(id);
+  // the item drawn nearest the centre: some maps have nothing there
+  let middle = null, nearest = Infinity;
+  for (let i = 0; i < M.n; i++) {
+    if (M.fl[i] & 8) continue;
+    const x = M.sx[i] - b.minX, y = M.sy[i] - b.minY, far = Math.hypot(x - W / 2, y - H / 2);
+    if (far < nearest) { nearest = far; middle = [x, y]; }
+  }
   return {
+    middle,
     title: mapName(id), subtitle: `Ultima VIII${roof < 255 ? ` · height cutoff ${roof}` : ''}`, width: W, height: H, native: 1, draw, cell, svg, features, hover: false,
     info: `<h3>${esc(mapName(id))}</h3>
       <p>${M.n.toLocaleString()} items as they are at the start of a new game (${d.byId.get(id).drawn.toLocaleString()} of them visible), drawn in the game’s own order.${ln?.people?.length ? ` People: ${esc(ln.people.join(', '))}.` : ''}</p>

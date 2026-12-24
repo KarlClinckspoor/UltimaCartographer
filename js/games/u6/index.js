@@ -1,6 +1,7 @@
 // Ultima VI: Britannia, the four dungeon levels beneath it and the Gargoyle lands, drawn by the shared
 // U6-engine module. Tables below are from u6-decompiled SRC (obj.h object numbers, npctrack.c).
 import {makeEngine} from './engine.js';
+import {u6ClockText} from '../../lib/journey.js';
 
 // npctrack.c RedGateX/Y/Z: where a red gate of quality q sends you (q - 1).
 const RX = [0x383, 0x3A7, 0x1B3, 0x1F7, 0x093, 0x397, 0x044, 0x133, 0x0BC, 0x09F, 0x2E3, 0, 0, 0, 0x0E3, 0x017, 0x080, 0x06C, 0x39B, 0x127, 0x04B, 0x147, 0x183, 0x33F, 0x29B];
@@ -18,11 +19,25 @@ export const sextant = z => z === 0 || z === 5 ? (x, y) => {
   return `${Math.abs(lat)}°${lat > 0 ? 'S' : 'N'}, ${Math.abs(lon)}°${lon > 0 ? 'E' : 'W'}`;
 } : null;
 
+const LEVELS = ['Britannia', 'Underground, level 1', 'Underground, level 2', 'Underground, level 3', 'Underground, level 4', 'Gargoyle lands'];
+
 export default makeEngine({
   coords: sextant,
   id: 'u6', title: 'Ultima VI', version: 'PC/GOG version. Maps, objects and people as they are at the start of a new game.',
   startHour: 12, moonstones: true, runes: true,
-  levels: ['Britannia', 'Underground, level 1', 'Underground, level 2', 'Underground, level 3', 'Underground, level 4', 'Gargoyle lands'],
+  levels: LEVELS,
+  // the levels beneath are a quarter of the surface's size: ladders and holes divide by 4 (map.c PartyChangeLevel)
+  across: (from, to, x, y) => from === 'L0' ? [x / 4, y / 4] : to === 'L0' ? [x * 4, y * 4] : null,
+  // playthroughs logged by the game's port (docs/port/PORT.md there), on the same squares as the maps here
+  journey: {
+    size: 1024,
+    names: async () => null,   // the log names no items or people
+    place: e => ({map: `L${e.level}`, x: e.x, y: e.y}),
+    levelOf: mapId => /^L[0-5]$/.test(mapId) ? +mapId[1] : null,
+    levelName: z => z ? z < 5 ? `Level ${z} underground` : 'the Gargoyle lands' : LEVELS[0],
+    clock: u6ClockText,
+    kinds: ['deaths', 'travel', 'saves'],
+  },
   redGates: RX.map((x, i) => x || RY[i] ? [x, RY[i], RZ[i]] : null),
   dungeonNames: DUNGEONS,
   dungeonName: q => q < 8 ? `Dungeon ${DUNGEONS[q - 1]}` : q === 8 ? 'The Great Stygian Abyss' : q <= 11 ? `Shrine of ${DUNGEONS[q - 1]}` : DUNGEONS[q - 1],
@@ -60,8 +75,16 @@ export default makeEngine({
     if (t === 0x16D) return [{...me, frame: 0}, ...[0, 2, 4, 6].map(k => ({type: 0x16E, frame: k & 2 ? 0 : 1, dx: DX[k], dy: DY[k]}))];
     return [me];
   },
+  // object.c (objtype.c) StackableTypes: the types whose quantity byte is a count (QuanType 2)
+  stackable: [0x05A, 0x03F, 0x04D, 0x037, 0x038, 0x041, 0x042, 0x043, 0x044, 0x045, 0x046, 0x047, 0x048, 0x151, 0x080, 0x081, 0x053, 0x14F, 0x059, 0x05B, 0x05C],
+  objGold: 0x058, objTorch: 0x05A,
   entranceTypes: [0x134, 0x146],   // OBJ_HOLE, OBJ_MINE_SHAFT
   bookTypes: [0x097, 0x03D, 0x098, 0x10E, 0x03B],   // objcmd.c BookTypes: book, Book of Circles, note, balloon plans, Codex
   signTypes: [0x14C, 0x14D, 0x08F, 0x0FE, 0x0FF],   // SignTypes: sign, gargoyle sign, picture, cross, tombstone
   hidden: [0x14F],   // eggs are never drawn
+  // objcmd.c UseKeyOrLockpick: the doors OBJ_OAKEN_DOOR-OBJ_STEEL_DOOR and OBJ_OPEN_CHEST take OBJ_KEY or OBJ_LOCKPICK;
+  // party: the companions who start with you (their DEX for the lockpick's chance)
+  locks: {doors: [0x129, 0x12C], chest: 0x062, key: 0x040, pick: 0x03F, party: [2, 3, 4],
+    // keys no object holds at the start: Lord British's talk gives key 1 (the gatehouse and the sewers)
+    given: {1: [5, 'Lord British gives you this key once you have proved you are the Avatar']}},
 });

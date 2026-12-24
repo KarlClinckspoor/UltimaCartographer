@@ -6,8 +6,34 @@
 //   i        its place in the whole journey
 //   file     the index of the file it came from
 //   undone   true when a later restore went back to before it: it happened to the player, not to the hero
+// The ports of Ultima VI and its engine's games write other fields (fromU6 below); their entries come here with the same
+// names as the rest, and:
+//   party    how many are in it
+//   apart    true when it doesn't follow on from the entry before, though its event doesn't say so
 
 export class JourneyError extends Error {}
+
+// Ultima VI's calendar, 12 months of 28 days, as seconds, and back as the game writes it (month-day-year)
+const u6Clock = s => { const [y, m, d, h, min] = s.split(/\D/).map(Number); return ((((y * 12 + m - 1) * 28 + d - 1) * 24 + h) * 60 + min) * 60; };
+export const u6ClockText = c => {
+  const two = n => String(n).padStart(2, '0'), days = Math.floor(c / 86400), months = Math.floor(days / 28);
+  return `${months % 12 + 1}-${days % 28 + 1}-${Math.floor(months / 12)}, ${two(Math.floor(c / 3600) % 24)}:${two(Math.floor(c / 60) % 60)}`;
+};
+
+// Ultima VI's entries (turn, event, x, y, z, time, type, party, rng) under the names the others have. Its z is the
+// level, and a turn is an entry even when nobody moved. The place is that of whoever leads: when that passes to another
+// member (`type` changes), the next entry can be squares away, where nobody walked. The world wraps at its edges.
+function fromU6(entries) {
+  let prev = null;
+  return entries.map(({time, turn, rng, ...e}) => {
+    e = {...e, event: e.event === 'turn' ? 'step' : e.event, level: e.z, clock: u6Clock(time)};
+    if (prev && prev.level === e.level) {
+      const far = Math.max(Math.abs(e.x - prev.x), Math.abs(e.y - prev.y));
+      if (far > 1 && e.type !== prev.type || far > (e.level ? 128 : 512)) e.apart = true;
+    }
+    return prev = e;
+  });
+}
 
 export function parseJourney(text, name = 'the file') {
   const lines = text.split(/\r?\n/).filter(l => l.trim());
@@ -24,7 +50,7 @@ export function parseJourney(text, name = 'the file') {
     head.fields.forEach((f, k) => { e[f] = v[k]; });
     entries.push(e);
   }
-  return {name, game: head.game, build: head.build, entries};
+  return {name, game: head.game, build: head.build, entries: head.fields.includes('time') ? fromU6(entries) : entries};
 }
 
 // Several sessions as one journey, in the order of their names (the ports name them by date and time)
@@ -48,7 +74,7 @@ export function joinJourney(files) {
 }
 
 // entries that don't follow on from the one before: no line is drawn to them
-const BREAKS = new Set(['start', 'new', 'restore', 'teleport', 'level']);
+const BREAKS = new Set(['start', 'new', 'restore', 'teleport', 'level']), breaks = e => BREAKS.has(e.event) || e.apart;
 
 // What one level shows once entries 0..upto have happened:
 //   squares  Map of 'x,y' -> {x, y, visits, last (the entry last there), undone (only ever visited in undone play),
@@ -64,12 +90,12 @@ export function levelView(j, level, upto = j.entries.length - 1) {
       const k = `${e.x},${e.y}`, moved = !prev || prev.level !== level || prev.x !== e.x || prev.y !== e.y;
       let s = squares.get(k);
       if (!s) squares.set(k, s = {x: e.x, y: e.y, visits: 0, undone: true, events: []});
-      if (moved || BREAKS.has(e.event)) s.visits++;
+      if (moved || breaks(e)) s.visits++;
       s.last = i;
       if (!e.undone) s.undone = false;
       if (e.event !== 'step') s.events.push(e);
       if (e.event === 'teleport' && prev?.level === level) jumps.push([prev.x, prev.y, e.x, e.y, e.undone, i]);
-      if (!line || BREAKS.has(e.event)) paths.push(line = {undone: e.undone, points: [[e.x, e.y, i]]});
+      if (!line || breaks(e)) paths.push(line = {undone: e.undone, points: [[e.x, e.y, i]]});
       else if (moved) {
         // where play turns from undone to kept (or back) without a break, the new line starts where the old one ends
         if (line.undone !== e.undone) paths.push(line = {undone: e.undone, points: [line.points.at(-1)]});
@@ -111,7 +137,7 @@ export function totals(j, upto = j.entries.length - 1) {
 export const KINDS = [
   {id: 'deaths', name: 'Deaths', events: ['death', 'resurrect', 'jail', 'ending'], color: '#c62828'},
   {id: 'fights', name: 'Fights', events: ['kill', 'hurt'], color: '#e4572e'},
-  {id: 'travel', name: 'Teleports and level changes', events: ['teleport', 'level', 'dream', 'wake'], color: '#8e5bd0'},
+  {id: 'travel', name: 'Teleports and level changes', events: ['teleport', 'level', 'moongate', 'redgate', 'orb', 'dream', 'wake'], color: '#8e5bd0'},
   {id: 'people', name: 'Conversations', events: ['talk'], color: '#2f8fd6'},
   {id: 'items', name: 'Items gained and lost', events: ['get', 'lose'], color: '#3f9b4b'},
   {id: 'saves', name: 'Starts, saves and levels gained', events: ['start', 'new', 'save', 'restore', 'levelup', 'stat'], color: '#d6a21e'},
@@ -123,7 +149,8 @@ export const clockText = c => {
   return `day ${Math.floor(c / 86400) + 1}, ${two(Math.floor(c / 3600) % 24)}:${two(Math.floor(c / 60) % 60)}`;
 };
 
-// An entry in plain words. names: data/<game>/names.json; levelName(id)
+// An entry in plain words. names: data/<game>/names.json, or a game's own words for some events ({events: {dream: '…'}});
+// levelName(id)
 export function describe(e, names, levelName = id => `level ${id}`) {
   const an = s => s.replace(/^a (?=[aeiou])/i, 'an ');      // the games' own strings say "a acid slug"
   const bare = s => s.replace(/^(an?|the|some) /i, '');
@@ -136,14 +163,19 @@ export function describe(e, names, levelName = id => `level ${id}`) {
     const kind = an(names?.items[e.a]?.[0] || 'a creature'), name = names?.people[e.b];
     return !name ? kind : !names.items[e.a] || name.toLowerCase().includes(bare(kind).toLowerCase()) ? name : `${name} (${bare(kind)})`;
   };
+  const slot = e.a === undefined ? '' : ` in slot ${e.a}`;    // Ultima VI has one saved game
+  if (names?.events?.[e.event]) return names.events[e.event];
   switch (e.event) {
     case 'start': return 'Began here';
     case 'step': return 'Walked here';
     case 'new': return 'Began a new game';
-    case 'save': return `Saved the game in slot ${e.a}`;
-    case 'restore': return `Restored the game in slot ${e.a}`;
+    case 'save': return `Saved the game${slot}`;
+    case 'restore': return `Restored the game${slot}`;
     case 'teleport': return 'Was teleported here';
-    case 'level': return `Arrived on ${levelName(e.level)}`;
+    case 'level': return `Arrived ${/^(level|mars)/i.test(levelName(e.level)) ? 'on' : 'in'} ${levelName(e.level)}`;
+    case 'moongate': return 'Entered a moongate';
+    case 'redgate': return 'Entered a red moongate';
+    case 'orb': return 'Made a red moongate with the Orb of the Moons';
     case 'death': return 'Died';
     case 'resurrect': return 'Came back to life';
     case 'jail': return 'Struck down by the guards and jailed';

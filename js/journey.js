@@ -18,9 +18,9 @@ const MARK = {
   saves: c => `<path d="M0 -.28L.28 0L0 .28L-.28 0z" fill="${c}" stroke="#111" stroke-width=".05"/>`,
 };
 
-// ctx: {map (Leaflet), bounds() of the current map, state, go}
+// ctx: {map (Leaflet), bounds() of the current map, ready() (false while the map asked for is still loading), state, go}
 export function heroJourney(ctx) {
-  let j = null, names = null, at = 0, playing = null, overlay = null, note = '', drawn = null, frame = 0, built = null, hero = null;   // built: the journey the panel shows
+  let j = null, names = null, at = 0, playing = null, overlay = null, note = '', drawn = null, frame = 0, built = null, hero = null, drawnMap = null;   // built: the journey the panel shows
   const off = new Set();        // kinds switched off, and 'squares', 'path', 'undone'
 
   const game = () => ctx.state.game;
@@ -31,15 +31,20 @@ export function heroJourney(ctx) {
   // A map whose squares aren't squares of 1 by 1 says how big its tiles are: diamonds, w by h, around the place given
   const tile = () => game().journey.tile || null;
   const unit = () => tile() ? tile().w * .6 : 1;
+  // Lines and marks don't shrink with the map below a square of 14 pixels: how much bigger to draw them (Ultima VI's
+  // surface, 1024 squares wide, would show nothing of them when seen whole)
+  const swell = () => Math.max(1, 14 / (unit() * 2 ** ctx.map.getZoom()));
+  // the kinds of event the game's log has
+  const kinds = () => KINDS.filter(k => game().journey.kinds?.includes(k.id) ?? true);
   const centre = e => { const p = place(e), h = tile() ? 0 : .5; return [p.x + h, p.y + h]; };
-  const say = e => describe(e, names, levelName);
+  const say = e => game().journey.words?.[e.event] ?? describe(e, names, levelName);
 
   async function open(files) {
     stop();
     try {
       const joined = joinJourney(await Promise.all([...files].map(async x => parseJourney(await x.text(), x.name))));
       if (!joined.entries.length) throw new JourneyError('This journey is empty: no game was started in that session.');
-      if (joined.game !== game().id) throw new JourneyError(`This log is from ${{uw1: 'Ultima Underworld', uw2: 'Ultima Underworld II', u8: 'Ultima VIII'}[joined.game] || 'another game'}. Choose that game first.`);
+      if (joined.game !== game().id) throw new JourneyError(`This log is from ${{uw1: 'Ultima Underworld', uw2: 'Ultima Underworld II', u6: 'Ultima VI', se: 'The Savage Empire', md: 'Martian Dreams', u8: 'Ultima VIII'}[joined.game] || 'another game'}. Choose that game first.`);
       names = await game().journey.names();
       j = joined; at = j.entries.length - 1; note = '';
     } catch (e) {
@@ -57,7 +62,7 @@ export function heroJourney(ctx) {
   // ---- the map ----
 
   function svg() {
-    const lv = game().journey.levelOf(ctx.state.mapId), v = levelView(j, lv, at), b0 = ctx.bounds(), W = b0.getEast() - b0.getWest(), H = b0.getNorth() - b0.getSouth(), u = unit(), T = tile();
+    const lv = game().journey.levelOf(ctx.state.mapId), v = levelView(j, lv, at), b0 = ctx.bounds(), W = b0.getEast() - b0.getWest(), H = b0.getNorth() - b0.getSouth(), u = unit() * swell(), T = tile();
     // where the entry i, on the square x, y, was
     const pos = (x, y, i) => centre({level: lv, x, y, z: j.entries[i].z});
     let b = '';
@@ -89,16 +94,17 @@ export function heroJourney(ctx) {
     }
     for (const s of v.squares.values()) if (show(s)) {
       const k = KINDS.find(q => !off.has(q.id) && s.events.some(e => kindOf[e.event] === q.id && !(e.undone && off.has('undone'))));
-      if (k) { const [x, y] = pos(s.x, s.y, s.last); b += `<g transform="translate(${x} ${y})${T ? ` scale(${u})` : ''}" opacity="${f(.4 + .6 * strength(s.last, at))}">${MARK[k.id](k.color)}</g>`; }
+      if (k) { const [x, y] = pos(s.x, s.y, s.last); b += `<g transform="translate(${x} ${y})${u !== 1 ? ` scale(${u})` : ''}" opacity="${f(.4 + .6 * strength(s.last, at))}">${MARK[k.id](k.color)}</g>`; }
     }
     return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}">${b}</svg>`;
   }
 
   function draw() {
+    if (!ctx.ready()) return;   // refresh() draws it
     const on = active() && game().journey.levelOf(ctx.state.mapId) !== null;
-    const key = on ? `${ctx.state.mapId}|${at}|${[...off].sort()}` : null;
+    const key = on ? `${ctx.state.mapId}|${at}|${swell()}|${[...off].sort()}` : null;
     if (key === drawn && (!on || overlay)) return;
-    drawn = key;
+    drawn = key; drawnMap = ctx.state.mapId;
     overlay?.remove(); overlay = null;
     if (!on) { hero?.remove(); hero = null; return; }
     const el = new DOMParser().parseFromString(svg(), 'image/svg+xml').documentElement;
@@ -116,9 +122,16 @@ export function heroJourney(ctx) {
   // The current entry's square brought into view, its level opened if need be
   function follow(center) {
     const e = j.entries[at], p = place(e);
-    if (p.map !== ctx.state.mapId) { ctx.go({mapId: p.map, push: !playing}); return; }   // show() draws the overlay
-    draw(); timeline();
-    const c = centre(e), ll = window.L.latLng(-c[1], c[0]);
+    const c = centre(e);
+    if (p.map !== ctx.state.mapId) {   // show() draws the overlay; the hero may have walked on by then
+      const now = () => { const n = j?.entries[at]; return n && place(n).map === p.map ? centre(n) : c; };
+      ctx.go({mapId: p.map, center: now, push: !playing});
+      return;
+    }
+    timeline();
+    if (!ctx.ready()) return;
+    draw();
+    const ll = window.L.latLng(-c[1], c[0]);
     if (center ? !ctx.map.getBounds().contains(ll) : !ctx.map.getBounds().pad(-.15).contains(ll)) ctx.map.panTo(ll);
   }
 
@@ -153,7 +166,7 @@ export function heroJourney(ctx) {
     if (el.hidden) return;
     const openBtn = `<label class="btn file-btn">${j ? 'Open others…' : 'Open journey logs…'}<input type="file" id="jr-file" accept=".jsonl" multiple hidden></label>`;
     if (!active()) {
-      el.innerHTML = `<h2 class="sec">Hero’s journey</h2><p class="muted">See a playthrough on the map: every square visited, items, fights, deaths and teleports. The game port saves one log a session in its <b>journeys</b> folder; choose one or several.</p>
+      el.innerHTML = `<h2 class="sec">Hero’s journey</h2><p class="muted">See a playthrough on the map: every square visited, ${kinds().length < KINDS.length ? 'deaths, teleports and saves' : 'items, fights, deaths and teleports'}. The game port saves one log a session${game().journey.where || ' in its <b>journeys</b> folder'}; choose one or several.</p>
         <div class="row">${openBtn}</div>${note ? `<p class="jr-note" role="alert">${esc(note)}</p>` : ''}`;
     } else {
       const toggle = (id, name, mark) => `<li><label><input type="checkbox" data-jr="${id}" ${off.has(id) ? '' : 'checked'}>${mark}<span>${esc(name)}</span></label></li>`;
@@ -166,7 +179,7 @@ export function heroJourney(ctx) {
         <ul id="jr-list"></ul>
         <ul class="jr-layers">${toggle('squares', 'Squares visited (fainter: longer ago)', box(PATH))}${toggle('path', 'Path', stroke(PATH))}
           ${j.entries.some(e => e.undone) ? toggle('undone', 'Undone by restoring a save', stroke(UNDONE)) : ''}
-          ${KINDS.map(k => toggle(k.id, k.name, `<svg viewBox="-.5 -.5 1 1">${MARK[k.id](k.color)}</svg>`)).join('')}</ul>
+          ${kinds().map(k => toggle(k.id, k.name, `<svg viewBox="-.5 -.5 1 1">${MARK[k.id](k.color)}</svg>`)).join('')}</ul>
         <div class="row jr-row">${openBtn}<button class="btn" id="jr-close">Close journey</button></div>
         ${note ? `<p class="jr-note" role="alert">${esc(note)}</p>` : ''}`;
       $('#jr-play').onclick = play;
@@ -200,10 +213,12 @@ export function heroJourney(ctx) {
     if (!$('#jr-time')) return;
     const e = j.entries[at], t = totals(j, at), n = (v, one, many) => `${v.toLocaleString('en')} ${v === 1 ? one : many}`;
     $('#jr-time').value = at;
-    $('#jr-now').innerHTML = `<b>${esc(say(e))}</b><br><span class="muted">${esc(levelName(e.level))}, ${clock(e.clock)}, ${n(e.hp, 'hit point', 'hit points')}${e.undone ? ' · undone later by a restore' : ''}</span>`;
-    $('#jr-totals').textContent = [n(t.places, 'place visited', 'places visited'), n(t.levels, 'level', 'levels'), n(t.kills, 'kill', 'kills'), n(t.deaths, 'death', 'deaths'), n(t.restores, 'restore', 'restores')].join(' · ');
+    $('#jr-now').innerHTML = `<b>${esc(say(e))}</b><br><span class="muted">${esc(levelName(e.level))}, ${clock(e.clock)}${e.hp === undefined ? '' : `, ${n(e.hp, 'hit point', 'hit points')}`}${e.party > 1 ? `, party of ${e.party}` : ''}${e.undone ? ' · undone later by a restore' : ''}</span>`;
+    $('#jr-totals').textContent = [n(t.places, 'place visited', 'places visited'), n(t.levels, 'level', 'levels'), ...(kinds().some(k => k.id === 'fights') ? [n(t.kills, 'kill', 'kills')] : []), n(t.deaths, 'death', 'deaths'), n(t.restores, 'restore', 'restores')].join(' · ');
     list();
   }
+
+  ctx.map.on('zoomend', () => { if (overlay && drawnMap === ctx.state.mapId) draw(); });
 
   return {
     // after the viewer has drawn a map
